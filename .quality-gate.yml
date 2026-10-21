@@ -1,0 +1,25 @@
+# `excludedCheckers`/`enabledCheckers`, not `exclude`/`checkers`. The scaffolder still
+# writes the superseded names, which this gate silently ignores — so the file describes a
+# checker selection that never runs, and the gate reports it only as an advisory note.
+# Corrected at creation; a survey on 2026-08-25 found 11 of 73 repositories with the old
+# keys. Not `excludePatterns`, which the gate's own "did you mean" suggests: that key holds
+# file globs, so taking the suggestion turns a checker name into a pattern matching nothing.
+excludedCheckers:
+  - disk-clean
+
+enabledCheckers:
+  - all
+  - logging
+
+docTarget: SwiftIdentity
+
+# The scaffolder does not write this, so the status auditor looks for a master plan inside
+# the guidelines framework's directory — not the project's — finds none, and
+# skips silently. A checker that skips is not a checker that passed.
+status:
+  guidelinesPath: "."
+  masterPlanPath: project/master_plan.md
+
+# No `consistency:` or `ijs:` block. Both need a corpus checkout beside this repository,
+# which a clone of the public repository does not have, so the gate's consistency checker
+# skips here. That is the intended behaviour for a public reader.
