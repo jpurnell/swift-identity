@@ -23,3 +23,10 @@ status:
 # No `consistency:` or `ijs:` block. Both need a corpus checkout beside this repository,
 # which a clone of the public repository does not have, so the gate's consistency checker
 # skips here. That is the intended behaviour for a public reader.
+# The package's one subprocess kernel. It lives in the tests because the only process this
+# package spawns is the test runner relaunching itself for the two-process ledger race
+# (`ThrottleLedgerTests`); the library spawns nothing. Declared rather than defaulted: the
+# default names a file in the gate's own sources, which this repository doesn't have, so a
+# correct kernel here would otherwise be reported as a spawn outside it.
+boundedIO:
+  kernelPath: Tests/SwiftIdentityTests/ProcessRunner.swift
