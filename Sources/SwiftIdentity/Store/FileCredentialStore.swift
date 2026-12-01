@@ -97,6 +97,8 @@ public struct FileCredentialStore: ThrottlingCredentialStore {
         let kind: String
         let subjectID: String
         let expires: Date?
+        /// The key's metadata. Only its revocation mark changes what the store does with the record.
+        let attributes: KeyAttributes
     }
 
     private let subjects: [String: Subject]
@@ -120,6 +122,8 @@ public struct FileCredentialStore: ThrottlingCredentialStore {
     /// wrong passphrase costs and an attempt's timing doesn't say who has one.
     private let dummyPassphrase: PassphraseVerifier?
     private let audit: (any IdentityAudit)?
+    /// Counts verified keys in memory, when a deployment wants last-used data.
+    private let usage: KeyUsageRecorder?
     private let now: @Sendable () -> Date
 
     /// The roster's file name inside the directory.
@@ -154,6 +158,7 @@ public struct FileCredentialStore: ThrottlingCredentialStore {
     ///   - schemes: The passphrase schemes this deployment accepts. A line under any other is
     ///     startup-fatal. Defaults to ``PassphraseSchemes/standard``; a deployment on
     ///     ``PassphrasePolicy/owasp`` passes that profile's schemes.
+    ///   - usage: Counts each verified bearer key in memory, for last-used data; see ``KeyUsageRecorder``. `nil` records nothing.
     /// - Throws: ``Failure``, always at startup and never at request time.
     public init(
         directory: String,
@@ -161,7 +166,8 @@ public struct FileCredentialStore: ThrottlingCredentialStore {
         throttle: FailureThrottle? = nil,
         audit: (any IdentityAudit)? = nil,
         sealingKey: SealingKey? = nil,
-        schemes: PassphraseSchemes = .standard
+        schemes: PassphraseSchemes = .standard,
+        usage: KeyUsageRecorder? = nil
     ) throws {
         guard directory.hasPrefix("/"), !directory.contains("..") else {
             throw Failure.unsafePath(path: directory)
@@ -173,9 +179,11 @@ public struct FileCredentialStore: ThrottlingCredentialStore {
         let roster = try Self.parseSubjects(try Self.read(rosterPath), path: rosterPath)
         guard !roster.isEmpty else { throw Failure.empty(path: rosterPath) }
 
+        // A key marked revoked is read, checked and then left out: it proves nothing from here on, exactly as if its line had been
+        // deleted, so no later code can match it by accident. The mark is the administrator's record; this is its effect.
         let records = try Self.parseCredentials(
             try Self.read(secretsPath), path: secretsPath, knownSubjects: roster, schemes: schemes
-        )
+        ).filter { $0.attributes.status == .active }
         try Self.checkOneTimeCodes(records, sealingKey: sealingKey, throttle: throttle)
         self.subjects = roster
         self.records = records
@@ -186,6 +194,7 @@ public struct FileCredentialStore: ThrottlingCredentialStore {
         self.now = now
         self.throttle = throttle
         self.audit = audit
+        self.usage = usage
     }
 
     // MARK: - Resolution
@@ -198,10 +207,26 @@ public struct FileCredentialStore: ThrottlingCredentialStore {
         await resolveVerifying(credential).0
     }
 
+    /// Resolves a credential presented from a known source, so the key's last-used address can be recorded.
+    ///
+    /// Identical to ``resolve(_:)`` in every outcome; the address matters only to a ``KeyUsageRecorder``, and only for a bearer key
+    /// that verifies. It is bounded and cleaned before it is kept.
+    /// - Parameters:
+    ///   - credential: What was presented.
+    ///   - source: Where it came from, as the service sees it (a peer address), or `nil`.
+    public func resolve(_ credential: any Credential, from source: String?) async -> Resolution {
+        await resolveVerifying(credential, from: source).0
+    }
+
     /// Resolves a credential and names what it was verified with: the passphrase scheme
     /// (`pbkdf2-sha256-c1`), the one-time-code parameters (`totp-sha1-6-30`), or `sha256` for
     /// a fast-hashed kind. From the stored record, never from the credential. Nil on a refusal.
     public func resolveVerifying(_ credential: any Credential) async -> (Resolution, algorithm: String?) {
+        await resolveVerifying(credential, from: nil)
+    }
+
+    /// ``resolveVerifying(_:)`` for a credential presented from a known source; see ``resolve(_:from:)``.
+    public func resolveVerifying(_ credential: any Credential, from source: String?) async -> (Resolution, algorithm: String?) {
         let lookup: Lookup
         switch credential {
         case let passphrase as Passphrase:
@@ -221,7 +246,7 @@ public struct FileCredentialStore: ThrottlingCredentialStore {
             // service watching for a guessing run needs to know who is being guessed at.
             return (await report(.throttled, subjectID, credential), algorithm: nil)
         case .matched(let record):
-            return await settle(record, credential)
+            return await settle(record, credential, source: source)
         }
     }
 
@@ -281,7 +306,7 @@ public struct FileCredentialStore: ThrottlingCredentialStore {
     }
 
     /// Status and expiry, for whatever was matched.
-    private func settle(_ matched: Record?, _ credential: any Credential) async -> (Resolution, algorithm: String?) {
+    private func settle(_ matched: Record?, _ credential: any Credential, source: String?) async -> (Resolution, algorithm: String?) {
         guard let record = matched, let subject = subjects[record.subjectID] else {
             // No subject id: nobody was identified, and inventing one here would be the store
             // guessing at what the caller meant.
@@ -306,6 +331,9 @@ public struct FileCredentialStore: ThrottlingCredentialStore {
             return (await report(.expired, subject.id, credential), algorithm: nil)
         }
         let algorithm = Self.algorithm(of: record)
+        if record.kind == BearerKey.kind, case .digest(let digest) = record.proof {
+            await usage?.recordUse(of: digest.map(Hex.byte).joined(), from: source)
+        }
         return (await report(.verified, subject.id, credential, verified: subject, algorithm: algorithm), algorithm: algorithm)
     }
 
@@ -640,7 +668,17 @@ public struct FileCredentialStore: ThrottlingCredentialStore {
                 expires = parsed
             }
 
-            found.append(Record(proof: proof, line: number, kind: parts[1], subjectID: parts[0], expires: expires))
+            var attributes = KeyAttributes()
+            if parts.count > 4, parts[1] == BearerKey.kind {
+                do {
+                    attributes = try KeyAttributes(parsing: parts[4])
+                } catch {
+                    throw Failure.malformed(path: path, line: number)
+                }
+            }
+
+            found.append(Record(
+                proof: proof, line: number, kind: parts[1], subjectID: parts[0], expires: expires, attributes: attributes))
         }
         return found
     }

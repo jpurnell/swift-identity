@@ -1,3 +1,6 @@
+#if canImport(os)
+import os
+#endif
 import Foundation
 
 /// What to create: a subject, and how it is described.
@@ -10,13 +13,19 @@ public struct SubjectSpec: Sendable, Equatable {
     public let attributes: [String: String]
     /// When the first key expires, if it does.
     public let expires: Date?
+    /// What is recorded about the first key: its creator, label, class and predecessor.
+    public let keyDetails: KeyDetails
 
     /// Creates a specification.
-    public init(id: String, kind: Subject.Kind, attributes: [String: String] = [:], expires: Date? = nil) {
+    public init(
+        id: String, kind: Subject.Kind, attributes: [String: String] = [:], expires: Date? = nil,
+        keyDetails: KeyDetails = KeyDetails()
+    ) {
         self.id = id
         self.kind = kind
         self.attributes = attributes
         self.expires = expires
+        self.keyDetails = keyDetails
     }
 }
 
@@ -26,6 +35,8 @@ public struct KeyListing: Sendable, Equatable {
     public let digestPrefix: String
     /// When the key expires, if it does.
     public let expires: Date?
+    /// Everything recorded about the key, including a revocation mark.
+    public let metadata: KeyMetadata
 }
 
 /// One subject, as a listing shows it.
@@ -65,6 +76,9 @@ public enum AdministrationFailure: Error, Equatable, Sendable {
     case invalidKey
     /// A passphrase was asked for under a cost below ``PassphraseVerifier/roundFloor``; the value is that floor.
     case roundsBelowFloor(Int)
+    /// A key detail (`label`, `class`, `createdBy`, `rotatedFrom` or `revokedBy`) was empty, too long, or held something it may not. The value
+    /// names the field and never repeats what was offered, which could be a key.
+    case invalidMetadata(String)
 }
 
 /// A passphrase the directory generated, and the one place its text is ever handed over.
@@ -89,11 +103,12 @@ public struct IssuedPassphrase: Sendable, CustomStringConvertible, CustomDebugSt
 /// reader therefore cannot disagree about the format, and a change that would leave a store that refuses to start is refused
 /// instead. Files that already do not load are never written over.
 ///
-/// **Keys are returned once.** ``create(first:using:)``, ``add(_:using:)`` and ``addKey(for:expires:using:)`` hand back a ``MintedKey``; only its
+/// **Keys are returned once.** ``create(first:using:)``, ``add(_:using:)`` and ``addKey(for:expires:details:using:)`` hand back a ``MintedKey``; only its
 /// digest is stored, and a listing shows the first eight characters of one.
 public struct IdentityDirectory: Sendable {
     private let path: String
     private let minter: BearerKeyMinter
+    private let now: @Sendable () -> Date
 
     private static let subjectsHeader = "# subject kind status attributes (written by IdentityDirectory)\n"
     private static let verifiersHeader = "# subject kind sha256-of-key expiry-or-dash (digests only; the keys are not stored)\n"
@@ -101,9 +116,11 @@ public struct IdentityDirectory: Sendable {
     /// - Parameters:
     ///   - path: The absolute path of the directory holding `subjects` and `verifiers`.
     ///   - minter: Makes the keys; a prefix can be set on it.
-    public init(path: String, minter: BearerKeyMinter = BearerKeyMinter()) {
+    ///   - now: The clock that stamps a key's creation and revocation; a test moves it.
+    public init(path: String, minter: BearerKeyMinter = BearerKeyMinter(), now: @escaping @Sendable () -> Date = { Date() }) {
         self.path = path
         self.minter = minter
+        self.now = now
     }
 
     // MARK: Changes
@@ -117,9 +134,12 @@ public struct IdentityDirectory: Sendable {
         first: SubjectSpec, using generator: inout Generator
     ) throws(AdministrationFailure) -> MintedKey {
         try Self.validate(first)
+        let attributes = try first.keyDetails.attributes(createdAt: now(), secrets: [])
         try prepareForFirstSubject()
         let minted = minter.mint(using: &generator)
-        let state = State(subjects: Self.subjectsHeader + Self.subjectLine(first), verifiers: Self.verifiersHeader + Self.keyLine(first.id, minted, first.expires))
+        let state = State(
+            subjects: Self.subjectsHeader + Self.subjectLine(first),
+            verifiers: Self.verifiersHeader + Self.keyLine(first.id, minted, first.expires, attributes))
         try commit(state, replacing: [.subjects, .verifiers])
         return minted
     }
@@ -137,20 +157,21 @@ public struct IdentityDirectory: Sendable {
     public func adopt(_ spec: SubjectSpec, key: String) throws(AdministrationFailure) {
         try Self.validate(spec)
         guard BearerKeyMinter.isAdoptable(key) else { throw .invalidKey }
+        let attributes = try spec.keyDetails.attributes(createdAt: now(), secrets: [key])
         let adopted = MintedKey(key: key, digest: BearerKeyMinter.digest(of: key))
         let isFirst = SecureIdentityFiles.stamp(of: path + "/" + FileCredentialStore.subjectsFile) == nil
             && SecureIdentityFiles.stamp(of: path + "/" + FileCredentialStore.verifiersFile) == nil
         if isFirst {
             try prepareForFirstSubject()
             let state = State(
-                subjects: Self.subjectsHeader + Self.subjectLine(spec), verifiers: Self.verifiersHeader + Self.keyLine(spec.id, adopted, spec.expires))
+                subjects: Self.subjectsHeader + Self.subjectLine(spec), verifiers: Self.verifiersHeader + Self.keyLine(spec.id, adopted, spec.expires, attributes))
             try commit(state, replacing: [.subjects, .verifiers])
             return
         }
         var state = try load()
         guard !state.subjectLines.contains(where: { $0.id == spec.id }) else { throw .alreadyExists(spec.id) }
         state.subjects += Self.subjectLine(spec)
-        state.verifiers += Self.keyLine(spec.id, adopted, spec.expires)
+        state.verifiers += Self.keyLine(spec.id, adopted, spec.expires, attributes)
         try commit(state, replacing: [.subjects, .verifiers])
     }
 
@@ -163,11 +184,12 @@ public struct IdentityDirectory: Sendable {
         _ spec: SubjectSpec, using generator: inout Generator
     ) throws(AdministrationFailure) -> MintedKey {
         try Self.validate(spec)
+        let attributes = try spec.keyDetails.attributes(createdAt: now(), secrets: [])
         var state = try load()
         guard !state.subjectLines.contains(where: { $0.id == spec.id }) else { throw .alreadyExists(spec.id) }
         let minted = minter.mint(using: &generator)
         state.subjects += Self.subjectLine(spec)
-        state.verifiers += Self.keyLine(spec.id, minted, spec.expires)
+        state.verifiers += Self.keyLine(spec.id, minted, spec.expires, attributes)
         try commit(state, replacing: [.subjects, .verifiers])
         return minted
     }
@@ -176,15 +198,19 @@ public struct IdentityDirectory: Sendable {
     /// - Parameters:
     ///   - subject: The id of the subject the key is for.
     ///   - expires: When the new key expires, if it does.
+    ///   - details: Who asked for the key, its label and class, and the key it replaces; ``KeyDetails``. Its creation time is recorded
+    ///     whether or not any is given.
     ///   - generator: The source of the key's randomness.
-    /// - Throws: ``AdministrationFailure/notFound(_:)`` if there is no such subject, or a refusal of the files.
+    /// - Throws: ``AdministrationFailure/notFound(_:)`` if there is no such subject, ``AdministrationFailure/invalidMetadata(_:)``, or a
+    ///   refusal of the files. Nothing is written when one is thrown.
     public func addKey<Generator: RandomNumberGenerator>(
-        for subject: String, expires: Date?, using generator: inout Generator
+        for subject: String, expires: Date?, details: KeyDetails = KeyDetails(), using generator: inout Generator
     ) throws(AdministrationFailure) -> MintedKey {
+        let attributes = try details.attributes(createdAt: now(), secrets: [])
         var state = try load()
         guard state.subjectLines.contains(where: { $0.id == subject }) else { throw .notFound(subject) }
         let minted = minter.mint(using: &generator)
-        state.verifiers += Self.keyLine(subject, minted, expires)
+        state.verifiers += Self.keyLine(subject, minted, expires, attributes)
         try commit(state, replacing: [.verifiers])
         return minted
     }
@@ -271,16 +297,69 @@ public struct IdentityDirectory: Sendable {
         try commit(state, replacing: [.subjects])
     }
 
-    /// Removes one key, named by the first eight or more characters of its digest.
-    /// - Parameter digestPrefix: The first eight or more hexadecimal characters of the key's digest, as a listing shows them.
-    /// - Throws: ``AdministrationFailure/prefixTooShort``, ``AdministrationFailure/keyNotFound``, ``AdministrationFailure/ambiguousPrefix``, or a refusal of the files.
-    public func revokeKey(digestPrefix: String) throws(AdministrationFailure) {
+    /// Revokes one key, named by the first eight or more characters of its digest: it is **marked, not deleted**.
+    ///
+    /// From the moment the file is replaced the key refuses to authenticate (as an unknown key does: ``Resolution/refused(_:)``
+    /// with `.unknown`), and a ``ReloadingCredentialStore`` notices at its next look. The key stays in the files and in every
+    /// listing, with ``KeyMetadata/status`` `revoked`, ``KeyMetadata/revokedAt`` and ``KeyMetadata/revokedBy``, so that an
+    /// administrator can see what was revoked, when and by whom. Revoking twice is not an error and keeps the first mark.
+    ///
+    /// The line's expiry is also moved to the revocation time if it was later (the original is kept in the mark), so a reader older
+    /// than this release, which does not know marks, still refuses the key as expired.
+    ///
+    /// To delete the line instead, as this method did before 0.13.0, use ``removeKey(digestPrefix:)``.
+    /// - Parameters:
+    ///   - digestPrefix: The first eight or more hexadecimal characters of the key's digest, as a listing shows them.
+    ///   - revoker: Who is revoking it, if it is known.
+    /// - Throws: ``AdministrationFailure/prefixTooShort``, ``AdministrationFailure/keyNotFound``, ``AdministrationFailure/ambiguousPrefix``,
+    ///   ``AdministrationFailure/invalidMetadata(_:)`` for a `revoker` that is not a valid actor, or a refusal of the files.
+    public func revokeKey(digestPrefix: String, by revoker: KeyActor? = nil) throws(AdministrationFailure) {
+        if let revoker, !KeyDetails.isValid(revoker) { throw .invalidMetadata("revokedBy") }
         guard digestPrefix.count >= 8 else { throw .prefixTooShort }
         var state = try load()
-        let wanted = digestPrefix.lowercased()
-        let matches = state.keyLines.filter { $0.digest.hasPrefix(wanted) }
-        guard !matches.isEmpty else { throw .keyNotFound }
-        guard matches.count == 1, let target = matches.first else { throw .ambiguousPrefix }
+        let target = try Self.target(of: digestPrefix, in: state)
+        // Marks are a bearer key's metadata. A passphrase or one-time-code line, which a prefix can also name, has none, so it is removed
+        // as it always was: leaving it unmarked and listed would leave it verifying.
+        guard target.kind == BearerKey.kind else {
+            try removeKey(digestPrefix: digestPrefix)
+            return
+        }
+        guard target.attributes.status == .active else { return }
+        let moment = now()
+        let formatter = ISO8601DateFormatter()
+        var attributes = target.attributes
+        attributes.status = .revoked
+        attributes.revokedAt = moment
+        attributes.revokedBy = revoker
+        attributes.expiresWas = target.expires ?? "-"
+        let expiry: String
+        if let existing = target.expires.flatMap({ formatter.date(from: $0) }), existing <= moment {
+            expiry = target.expires ?? "-"
+        } else {
+            expiry = formatter.string(from: moment)
+        }
+        var lines: [String] = []
+        for raw in state.verifiers.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+            let fields = raw.split(whereSeparator: \.isWhitespace).map(String.init)
+            if fields.count >= 3, !fields[0].hasPrefix("#"), fields[2] == target.digest {
+                lines.append([fields[0], fields[1], fields[2], expiry, attributes.encoded].compactMap { $0 }.joined(separator: " "))
+            } else {
+                lines.append(String(raw))
+            }
+        }
+        state.verifiers = Self.terminated(lines.joined(separator: "\n"))
+        try commit(state, replacing: [.verifiers])
+    }
+
+    /// Deletes one key's line, named by the first eight or more characters of its digest. The key stops verifying and leaves no trace
+    /// in the files or in a listing; this is what ``revokeKey(digestPrefix:by:)`` did before 0.13.0. Prefer revoking, which keeps the
+    /// record of what was revoked; remove only what should not be listed at all.
+    /// - Parameter digestPrefix: The first eight or more hexadecimal characters of the key's digest, as a listing shows them.
+    /// - Throws: ``AdministrationFailure/prefixTooShort``, ``AdministrationFailure/keyNotFound``, ``AdministrationFailure/ambiguousPrefix``, or a refusal of the files.
+    public func removeKey(digestPrefix: String) throws(AdministrationFailure) {
+        guard digestPrefix.count >= 8 else { throw .prefixTooShort }
+        var state = try load()
+        let target = try Self.target(of: digestPrefix, in: state)
         var lines: [String] = []
         for raw in state.verifiers.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
             let fields = raw.split(whereSeparator: \.isWhitespace).map(String.init)
@@ -291,20 +370,64 @@ public struct IdentityDirectory: Sendable {
         try commit(state, replacing: [.verifiers])
     }
 
+    private static func target(of digestPrefix: String, in state: State) throws(AdministrationFailure) -> KeyLine {
+        let wanted = digestPrefix.lowercased()
+        let matches = state.keyLines.filter { $0.digest.hasPrefix(wanted) }
+        guard !matches.isEmpty else { throw .keyNotFound }
+        guard matches.count == 1, let target = matches.first else { throw .ambiguousPrefix }
+        return target
+    }
+
     // MARK: Listing
 
-    /// The subjects in id order, with each one's keys by digest prefix and expiry. Never a key.
+    /// The subjects in id order, with each one's keys by digest prefix and expiry, **revoked keys included** with their marks. Never a key.
     /// - Throws: ``AdministrationFailure``.
     public func list() throws(AdministrationFailure) -> [SubjectListing] {
         let state = try load()
         let formatter = ISO8601DateFormatter()
+        let usage = KeyUsageFile.read(directory: path)
         return state.subjectLines.sorted { $0.id < $1.id }.map { subject in
             SubjectListing(
                 id: subject.id, kind: subject.kind, status: subject.status, attributes: subject.attributes,
                 keys: state.keyLines.filter { $0.subject == subject.id }.map {
-                    KeyListing(digestPrefix: String($0.digest.prefix(8)), expires: $0.expires.flatMap { formatter.date(from: $0) })
+                    KeyListing(
+                        digestPrefix: String($0.digest.prefix(8)), expires: $0.expires.flatMap { formatter.date(from: $0) },
+                        metadata: Self.metadata(of: $0, usage: usage[$0.digest]))
                 })
         }
+    }
+
+    /// Everything known about every bearer key, revoked ones included, by subject id and then in the order the keys were added.
+    ///
+    /// Reads the files and the usage file; it never holds the key or its whole digest. ``KeyMetadata/lastUsedAt``,
+    /// ``KeyMetadata/lastUsedFrom`` and ``KeyMetadata/useCount`` are as of the last flush of ``KeyUsageRecorder``, up to a minute
+    /// behind a service that is running.
+    /// - Throws: ``AdministrationFailure``.
+    public func keyMetadata() throws(AdministrationFailure) -> [KeyMetadata] {
+        let state = try load()
+        let usage = KeyUsageFile.read(directory: path)
+        let keys = state.keyLines.filter { $0.kind == BearerKey.kind }.enumerated().map { index, line in
+            (index, Self.metadata(of: line, usage: usage[line.digest]))
+        }
+        return keys.sorted { ($0.1.subject, $0.0) < ($1.1.subject, $1.0) }.map(\.1)
+    }
+
+    /// ``keyMetadata()`` for one subject's keys.
+    /// - Parameter subject: The subject's id; a subject with no keys, or none at all, gives an empty list.
+    /// - Throws: ``AdministrationFailure``.
+    public func keyMetadata(for subject: String) throws(AdministrationFailure) -> [KeyMetadata] {
+        try keyMetadata().filter { $0.subject == subject }
+    }
+
+    private static func metadata(of line: KeyLine, usage: KeyUsageEntry?) -> KeyMetadata {
+        let formatter = ISO8601DateFormatter()
+        let expiry = line.attributes.status == .revoked ? line.attributes.expiresWas.flatMap { $0 == "-" ? nil : $0 } : line.expires
+        return KeyMetadata(
+            id: String(line.digest.prefix(8)), subject: line.subject, createdAt: line.attributes.created,
+            createdBy: line.attributes.createdBy, label: line.attributes.label, keyClass: line.attributes.keyClass,
+            rotatedFrom: line.attributes.rotatedFrom, status: line.attributes.status, revokedAt: line.attributes.revokedAt,
+            revokedBy: line.attributes.revokedBy, expiresAt: expiry.flatMap { formatter.date(from: $0) },
+            lastUsedAt: usage?.lastUsedAt, lastUsedFrom: usage?.lastFrom, useCount: usage?.count ?? 0)
     }
 
     /// Makes the directory if it is absent, or accepts an existing one that holds no identity files yet.
@@ -337,8 +460,10 @@ public struct IdentityDirectory: Sendable {
 
     private struct KeyLine {
         let subject: String
+        let kind: String
         let digest: String
         let expires: String?
+        let attributes: KeyAttributes
     }
 
     private struct State {
@@ -365,7 +490,24 @@ public struct IdentityDirectory: Sendable {
             verifiers.split(whereSeparator: \.isNewline).compactMap { raw in
                 let fields = raw.split(whereSeparator: \.isWhitespace).map(String.init)
                 guard fields.count >= 3, !fields[0].hasPrefix("#") else { return nil }
-                return KeyLine(subject: fields[0], digest: fields[2], expires: fields.count > 3 && fields[3] != "-" ? fields[3] : nil)
+                let attributes = fields.count > 4 && fields[1] == BearerKey.kind ? Self.attributes(fields[4]) : .init()
+                return KeyLine(
+                    subject: fields[0], kind: fields[1], digest: fields[2], expires: fields.count > 3 && fields[3] != "-" ? fields[3] : nil,
+                    attributes: attributes)
+            }
+        }
+
+        /// A line's metadata field. A field that cannot be read reads as none: ``load()`` has already proved the files load through
+        /// ``FileCredentialStore``, which refuses such a line, so this is never the first place one is noticed.
+        private static func attributes(_ field: String) -> KeyAttributes {
+            do {
+                return try KeyAttributes(parsing: field)
+            } catch {
+                #if canImport(os)
+                Logger(subsystem: "org.roseclub.swiftidentity", category: "administration")
+                    .error("a key's metadata field could not be read; listing it with none")
+                #endif
+                return KeyAttributes()
             }
         }
     }
@@ -464,8 +606,9 @@ public struct IdentityDirectory: Sendable {
         return line + "\n"
     }
 
-    private static func keyLine(_ subject: String, _ minted: MintedKey, _ expires: Date?) -> String {
-        "\(subject) \(BearerKey.kind) \(minted.digest) \(expires.map { ISO8601DateFormatter().string(from: $0) } ?? "-")\n"
+    private static func keyLine(_ subject: String, _ minted: MintedKey, _ expires: Date?, _ attributes: KeyAttributes) -> String {
+        let base = "\(subject) \(BearerKey.kind) \(minted.digest) \(expires.map { ISO8601DateFormatter().string(from: $0) } ?? "-")"
+        return base + (attributes.encoded.map { " " + $0 } ?? "") + "\n"
     }
 
     private static func terminated(_ text: String) -> String {

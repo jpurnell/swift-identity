@@ -7,6 +7,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.13.0] — 2026-12-01
+
+Per-key metadata, a revocation that is a mark rather than a deletion, and last-used data kept off the authentication path. **Additive and backward compatible for files:** a 0.12.0 directory loads unchanged and its keys list with empty metadata, and a file written by 0.13.0 still loads in an older reader (see "Older readers").
+
+### Added
+- **Key metadata on the `verifiers` line.** An optional fifth field of `name=value` pairs, values percent-encoded, so a line is still whitespace-separated fields: `created`, `by` (a subject and an optional credential or passkey id), `label`, `class`, `rotatedFrom`, and the revocation mark. A reader ignores names it does not know; a value it knows and cannot read is a startup-fatal `malformed`, like any bad line. Written for bearer keys.
+- **`KeyDetails`** (`createdBy: KeyActor?`, `label`, `keyClass`, `rotatedFrom`), taken by `IdentityDirectory.addKey(for:expires:details:using:)` and by `SubjectSpec(keyDetails:)` for `create`, `add` and `adopt`. `createdAt` is always recorded for a new key, from the new `IdentityDirectory.init(now:)` clock. A label is 1 to 80 characters with no control characters, and is refused if it contains the key being adopted or a 32-character run that looks like a key or a digest; a class is 1 to 64 name characters; `rotatedFrom` is 8 to 64 lowercase hexadecimal characters.
+- **`KeyMetadata`** and **`IdentityDirectory.keyMetadata()` / `keyMetadata(for:)`**: id (the digest prefix), subject, createdAt, createdBy, label, keyClass, rotatedFrom, status, revokedAt, revokedBy, expiresAt, lastUsedAt, lastUsedFrom, useCount. Never the key or the whole digest, in the type or in any description. `KeyListing` gains `metadata`, so `list()` shows the same.
+- **`KeyUsageRecorder`** (actor): last-used time, last source address and use count, **counted in memory** on the authentication path and written to a new owner-only `keyusage` file by `flush()`, by the first request after `flushInterval` (60 s), or by the timer of `startAutoFlush()`. A **change of source address** is written promptly, but at most once per `promptSpacing` (5 s), so an address that flips on every request cannot force a write per request. Writes are atomic (a temporary file, flushed, renamed), hold digests and never a key, and a failed write keeps the data and is retried at the next interval. **A crash can lose up to a minute of this data.** It is advisory: a damaged or missing file restarts the counts and never stops authentication. Clock, interval and the write are injectable.
+- `FileCredentialStore.resolve(_:from:)` and `resolveVerifying(_:from:)`, and the same on `ReloadingCredentialStore`, take the peer address. `FileCredentialStore.init` and `ReloadingCredentialStore.init` take `usage:`, and a reloading store hands the same recorder to every store it rebuilds. Existing calls are unchanged.
+- `IdentityDirectory.removeKey(digestPrefix:)`: the explicit deletion path.
+- `AdministrationFailure.invalidMetadata(String)`: names the field (`label`, `class`, `createdBy`, `rotatedFrom`, `revokedBy`), never the value. **A new case on a public enum:** a package that switches exhaustively over `AdministrationFailure` needs a case for it, as with 0.12.0's `roundsBelowFloor`.
+
+### Changed
+- **`IdentityDirectory.revokeKey(digestPrefix:by:)` now marks the key revoked instead of deleting its line.** Authentication is unchanged: a revoked key is refused as unknown (`.refused(.unknown)`) at once, and a `ReloadingCredentialStore` notices at its next look. What changes for a caller: the key **stays in `list()` and in the files**, with `status == .revoked`, `revokedAt` and `revokedBy`; revoking the same prefix again **succeeds** (keeping the first mark) where it used to throw `keyNotFound`; and a count of a subject's keys now includes revoked ones. A caller that needs the old deletion calls `removeKey(digestPrefix:)`. A prefix naming a passphrase or one-time-code line is still removed, because marks belong to bearer keys.
+- `IdentityDirectory.init` gains `now:` (defaulted).
+
+### Older readers
+A revoked key's expiry field is moved to the revocation time when it was later (the original is kept in the mark and reported as `expiresAt`), so a 0.12.0 or 0.11.0 reader, which ignores the mark, still refuses the key as expired. 0.13.0's `FileCredentialStore` leaves a marked key out of its records entirely.
+
+### Linux
+No Darwin-only API: `ISO8601DateFormatter`, `Task.sleep(for:)`, and the `os` logger behind `#if canImport(os)`; file work goes through `SecureIdentityFiles`, which already handles Glibc.
+
+### Tests
+- 34 new (`KeyMetadataTests`, `KeyUsageTests`). Mutants killed: flushing on every request (the no-write-per-request, one-write-per-address and unchanged-file-stamp tests fail), and a revoked key left in the store's records (the existing `revokeKey` test and four new ones fail).
+
 ## [0.12.0] — 2026-11-24
 
 ### Added
@@ -643,7 +669,9 @@ passphrase is safely stored, because no store yet accepts one.
 
 The proposal came before the code, which is why the code it produced is the shape it is.
 
-[Unreleased]: https://github.com/jpurnell/swift-identity/compare/0.11.0...HEAD
+[Unreleased]: https://github.com/jpurnell/swift-identity/compare/0.13.0...HEAD
+[0.13.0]: https://github.com/jpurnell/swift-identity/releases/tag/0.13.0
+[0.12.0]: https://github.com/jpurnell/swift-identity/releases/tag/0.12.0
 [0.11.0]: https://github.com/jpurnell/swift-identity/releases/tag/0.11.0
 [0.10.0]: https://github.com/jpurnell/swift-identity/releases/tag/0.10.0
 [0.9.1]: https://github.com/jpurnell/swift-identity/releases/tag/0.9.1

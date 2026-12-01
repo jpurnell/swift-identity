@@ -116,18 +116,21 @@ public actor ReloadingCredentialStore: ThrottlingCredentialStore {
     ///     survive a swap. `nil` disables throttling, as it does for ``FileCredentialStore``.
     ///   - sealingKey: Opens one-time-code keys, as for ``FileCredentialStore``.
     ///   - schemes: The passphrase schemes accepted, as for ``FileCredentialStore``.
+    ///   - usage: Counts verified keys in memory and writes them out about once a minute. The same recorder goes into every rebuilt
+    ///     store, so counts survive a swap. `nil` records nothing.
     ///   - onReload: Told when a change was adopted and when one was refused, once per change of the files.
     /// - Throws: ``FileCredentialStore/Failure``, always at startup.
     public init(
         directory: String, interval: TimeInterval = 1, now: @escaping @Sendable () -> Date = { Date() },
         audit: (any IdentityAudit)? = nil, throttle: FailureThrottle? = nil, sealingKey: SealingKey? = nil,
-        schemes: PassphraseSchemes = .standard, onReload: @escaping @Sendable (Report) -> Void = { _ in }
+        schemes: PassphraseSchemes = .standard, usage: KeyUsageRecorder? = nil, onReload: @escaping @Sendable (Report) -> Void = { _ in }
     ) throws(FileCredentialStore.Failure) {
         try self.init(
             directory: directory, interval: interval, now: now, onReload: onReload,
             builder: {
                 Self.build(
-                    directory: directory, now: now, throttle: throttle, audit: audit, sealingKey: sealingKey, schemes: schemes)
+                    directory: directory, now: now, throttle: throttle, audit: audit, sealingKey: sealingKey, schemes: schemes,
+                    usage: usage)
             })
     }
 
@@ -149,9 +152,19 @@ public actor ReloadingCredentialStore: ThrottlingCredentialStore {
         await current().resolve(credential)
     }
 
+    /// Resolves a credential presented from a known source, as ``FileCredentialStore/resolve(_:from:)`` does.
+    public func resolve(_ credential: any Credential, from source: String?) async -> Resolution {
+        await current().resolve(credential, from: source)
+    }
+
     /// Resolves a credential and names what it was verified with, as ``FileCredentialStore/resolveVerifying(_:)`` does.
     public func resolveVerifying(_ credential: any Credential) async -> (Resolution, algorithm: String?) {
         await current().resolveVerifying(credential)
+    }
+
+    /// ``resolveVerifying(_:)`` for a credential presented from a known source.
+    public func resolveVerifying(_ credential: any Credential, from source: String?) async -> (Resolution, algorithm: String?) {
+        await current().resolveVerifying(credential, from: source)
     }
 
     /// The key a credential's attempts are counted under, from the current files.
@@ -194,11 +207,12 @@ public actor ReloadingCredentialStore: ThrottlingCredentialStore {
     /// through unchanged; anything else is carried into the failure's reason, so it is reported and never dropped.
     fileprivate static func build(
         directory: String, now: @escaping @Sendable () -> Date, throttle: FailureThrottle?, audit: (any IdentityAudit)?,
-        sealingKey: SealingKey?, schemes: PassphraseSchemes
+        sealingKey: SealingKey?, schemes: PassphraseSchemes, usage: KeyUsageRecorder?
     ) -> Result<FileCredentialStore, FileCredentialStore.Failure> {
         Result {
             try FileCredentialStore(
-                directory: directory, now: now, throttle: throttle, audit: audit, sealingKey: sealingKey, schemes: schemes)
+                directory: directory, now: now, throttle: throttle, audit: audit, sealingKey: sealingKey, schemes: schemes,
+                usage: usage)
         }.mapError { error in
             (error as? FileCredentialStore.Failure)
                 ?? .unreadable(path: directory, reason: "the identity files could not be loaded: \(error)")
