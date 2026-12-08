@@ -172,17 +172,55 @@ public struct FileCredentialStore: ThrottlingCredentialStore {
         guard directory.hasPrefix("/"), !directory.contains("..") else {
             throw Failure.unsafePath(path: directory)
         }
+        try self.init(
+            subjects: try Self.read((directory as NSString).appendingPathComponent(Self.subjectsFile)),
+            verifiers: try Self.read((directory as NSString).appendingPathComponent(Self.verifiersFile)),
+            directory: directory, now: now, throttle: throttle, audit: audit, sealingKey: sealingKey, schemes: schemes, usage: usage)
+    }
+
+    /// Builds the store from the two files' text, read by a caller that has already decided the files can be trusted.
+    ///
+    /// ``init(directory:now:throttle:audit:sealingKey:schemes:usage:)`` reads the files itself and refuses one that anyone but
+    /// its owner can read. A service run as its own OS user reads files its administrator owns and lets the service's group
+    /// read; such a service checks them by its own rule and passes their text here. Everything else is the same: the parsing,
+    /// every refusal, and the answers.
+    ///
+    /// - Parameters:
+    ///   - subjects: The text of the `subjects` file.
+    ///   - verifiers: The text of the `verifiers` file.
+    ///   - directory: Absolute path to the directory the text was read from; failures name the files in it.
+    ///   - now: See ``init(directory:now:throttle:audit:sealingKey:schemes:usage:)``, as are the rest.
+    ///   - throttle: Counts consecutive passphrase failures; `nil` disables throttling.
+    ///   - audit: Told the outcome of every resolution.
+    ///   - sealingKey: Opens one-time-code keys.
+    ///   - schemes: The passphrase schemes this deployment accepts.
+    ///   - usage: Counts each verified bearer key in memory.
+    /// - Throws: ``Failure``, always at startup and never at request time.
+    public init(
+        subjects: String,
+        verifiers: String,
+        directory: String,
+        now: @escaping @Sendable () -> Date = { Date() },
+        throttle: FailureThrottle? = nil,
+        audit: (any IdentityAudit)? = nil,
+        sealingKey: SealingKey? = nil,
+        schemes: PassphraseSchemes = .standard,
+        usage: KeyUsageRecorder? = nil
+    ) throws {
+        guard directory.hasPrefix("/"), !directory.contains("..") else {
+            throw Failure.unsafePath(path: directory)
+        }
 
         let rosterPath = (directory as NSString).appendingPathComponent(Self.subjectsFile)
         let secretsPath = (directory as NSString).appendingPathComponent(Self.verifiersFile)
 
-        let roster = try Self.parseSubjects(try Self.read(rosterPath), path: rosterPath)
+        let roster = try Self.parseSubjects(subjects, path: rosterPath)
         guard !roster.isEmpty else { throw Failure.empty(path: rosterPath) }
 
         // A key marked revoked is read, checked and then left out: it proves nothing from here on, exactly as if its line had been
         // deleted, so no later code can match it by accident. The mark is the administrator's record; this is its effect.
         let records = try Self.parseCredentials(
-            try Self.read(secretsPath), path: secretsPath, knownSubjects: roster, schemes: schemes
+            verifiers, path: secretsPath, knownSubjects: roster, schemes: schemes
         ).filter { $0.attributes.status == .active }
         try Self.checkOneTimeCodes(records, sealingKey: sealingKey, throttle: throttle)
         self.subjects = roster

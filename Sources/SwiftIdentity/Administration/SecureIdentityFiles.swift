@@ -1,15 +1,16 @@
 import Foundation
-#if canImport(Darwin)
-import Darwin
-#elseif canImport(Glibc)
-import Glibc
-#endif
+import SwiftSecureFileStore
 
 /// The file-system rules for identity files: owner-only, owned by the user running the service, never reached through a
 /// symbolic link, and written so that a reader sees the old file or the new one and never half of either.
 ///
 /// ``FileCredentialStore`` applies its own checks when it reads; this is the other half, for a service that also *changes* the
 /// files while it runs, and for the stamps it uses to notice that someone else did.
+///
+/// A thin wrapper over `SwiftSecureFileStore` (Phase B of that package's own proposal): every rule enforced here is
+/// `SecureFileStore`'s, not reimplemented. `Stamp` and `Failure` stay as this type's own names rather than re-exporting
+/// `FileStamp`/`FileStoreError` directly, because they were this package's public API before that package existed, and
+/// every existing caller in this module and its consumers already matches on them by name.
 public enum SecureIdentityFiles {
 
     /// A file's identity and modification time, to notice that it changed.
@@ -24,13 +25,20 @@ public enum SecureIdentityFiles {
         public let seconds: Int
         /// The nanoseconds past that second.
         public let nanoseconds: Int
+
+        fileprivate init(_ stamp: FileStamp) {
+            inode = stamp.inode
+            size = stamp.size
+            seconds = stamp.seconds
+            nanoseconds = stamp.nanoseconds
+        }
     }
 
     /// Why a path was refused. Each case names the path, never its contents.
     public enum Failure: Error, Equatable, Sendable {
         /// The path was relative, or climbed upwards; identity files are named absolutely.
         case unsafePath(String)
-        /// The path could not be read: it is not there, or it could not be opened.
+        /// The path could not be read: it is not there, it could not be opened, or it could not be written.
         case unreadable(String)
         /// The path is a symbolic link, whatever it points to.
         case symbolicLink(String)
@@ -42,72 +50,47 @@ public enum SecureIdentityFiles {
         case permissive(String)
         /// Something is already at the path.
         case alreadyExists(String)
-    }
 
-    enum Kind {
-        case file
-        case directory
-        case link
-        case other
-    }
-
-    private static func examine(_ path: String) -> stat? {
-        var info = stat()
-        return lstat(path, &info) == 0 ? info : nil
-    }
-
-    private static func kind(of info: stat) -> Kind {
-        switch Int(info.st_mode) & Int(S_IFMT) {
-        case Int(S_IFREG): .file
-        case Int(S_IFDIR): .directory
-        case Int(S_IFLNK): .link
-        default: .other
+        /// `SecureFileStore` only ever throws `FileStoreError`; this is the one place that maps it onto this type's own,
+        /// pre-existing `Failure` cases, so every caller that already matches on `Failure` by name keeps working unchanged.
+        /// `.lockUnavailable` and `.tooLarge` never reach here — this type neither locks nor caps a read size — and
+        /// `.writeFailed` folds into `.unreadable`, the case `replace`'s own write/rename failures already used.
+        fileprivate init(_ error: FileStoreError) {
+            switch error {
+            case .unsafePath(let path): self = .unsafePath(path)
+            case .unreadable(let path): self = .unreadable(path)
+            case .symbolicLink(let path): self = .symbolicLink(path)
+            case .wrongKind(let path): self = .wrongKind(path)
+            case .notOwned(let path): self = .notOwned(path)
+            case .permissive(let path): self = .permissive(path)
+            case .alreadyExists(let path): self = .alreadyExists(path)
+            case .writeFailed(let path): self = .unreadable(path)
+            case .lockUnavailable(let path), .tooLarge(let path): self = .unreadable(path)
+            }
         }
-    }
-
-    private static func isSafe(_ path: String) -> Bool {
-        path.hasPrefix("/") && !path.contains("..")
     }
 
     /// A path's modification stamp, or `nil` if there is nothing there (a link is itself, not what it points to).
     public static func stamp(of path: String) -> Stamp? {
-        guard let info = examine(path) else { return nil }
-        #if canImport(Darwin)
-        let time = info.st_mtimespec
-        #else
-        let time = info.st_mtim
-        #endif
-        return Stamp(inode: UInt64(info.st_ino), size: Int64(info.st_size), seconds: Int(time.tv_sec), nanoseconds: Int(time.tv_nsec))
+        SecureFileStore.stamp(of: path).map(Stamp.init)
     }
 
     /// Refuses a path that is not an owner-only directory owned by this user.
     /// - Throws: ``Failure``.
     public static func requireDirectory(_ path: String) throws(Failure) {
-        try require(.directory, at: path, owner: geteuid())
+        do throws(FileStoreError) { try SecureFileStore.requireDirectory(path) } catch { throw Failure(error) }
     }
 
     /// Refuses a path that is not an owner-only regular file owned by this user.
     /// - Throws: ``Failure``.
     public static func requireFile(_ path: String) throws(Failure) {
-        try require(.file, at: path, owner: geteuid())
-    }
-
-    static func require(_ expected: Kind, at path: String, owner: uid_t) throws(Failure) {
-        guard isSafe(path) else { throw .unsafePath(path) }
-        guard let info = examine(path) else { throw .unreadable(path) }
-        let actual = kind(of: info)
-        guard actual != .link else { throw .symbolicLink(path) }
-        guard actual == expected else { throw .wrongKind(path) }
-        guard info.st_uid == owner else { throw .notOwned(path) }
-        guard Int(info.st_mode) & 0o077 == 0 else { throw .permissive(path) }
+        do throws(FileStoreError) { try SecureFileStore.requireFile(path) } catch { throw Failure(error) }
     }
 
     /// Creates a directory that only the owner can enter, whatever the umask says. The parent must exist.
     /// - Throws: ``Failure/alreadyExists(_:)`` if something is there, otherwise ``Failure``.
     public static func makeDirectory(_ path: String) throws(Failure) {
-        guard isSafe(path) else { throw .unsafePath(path) }
-        guard mkdir(path, 0o700) == 0 else { throw errno == EEXIST ? .alreadyExists(path) : .unreadable(path) }
-        guard chmod(path, 0o700) == 0 else { throw .unreadable(path) }
+        do throws(FileStoreError) { try SecureFileStore.makeDirectory(path) } catch { throw Failure(error) }
     }
 
     /// Writes `text` as a whole: to a new file only the owner can open, flushed, then renamed over the target.
@@ -117,25 +100,6 @@ public enum SecureIdentityFiles {
     /// temporary file behind.
     /// - Throws: ``Failure``.
     public static func replace(_ path: String, with text: String) throws(Failure) {
-        guard isSafe(path) else { throw .unsafePath(path) }
-        let directory = (path as NSString).deletingLastPathComponent
-        let name = (path as NSString).lastPathComponent
-        let suffix = String(getpid()) + "-" + String(DispatchTime.now().uptimeNanoseconds, radix: 16)
-        let temporary = directory + "/." + name + ".tmp-" + suffix
-        let descriptor = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
-        guard descriptor >= 0 else { throw .unreadable(temporary) }
-        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-        do {
-            try handle.write(contentsOf: Data(text.utf8))
-            try handle.synchronize()
-            try handle.close()
-        } catch {
-            unlink(temporary)
-            throw .unreadable(path)
-        }
-        guard rename(temporary, path) == 0 else {
-            unlink(temporary)
-            throw .unreadable(path)
-        }
+        do throws(FileStoreError) { try SecureFileStore.replace(path, with: Data(text.utf8)) } catch { throw Failure(error) }
     }
 }

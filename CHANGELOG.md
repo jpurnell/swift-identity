@@ -7,6 +7,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-07
+
+### Added
+- **`FileCredentialStore(subjects:verifiers:directory:…)`**: the store built from the two files' text, read by
+  a caller that has already decided the files can be trusted. The file initializer still refuses a file
+  anyone but its owner can read; a service run as its own OS user, reading files its administrator owns and
+  lets the service's group read, checks them by its own rule and passes their text. Parsing, refusals and
+  answers are the file store's: the file initializer now reads and delegates to it. 472 tests (3 new).
+
+## [0.13.2] - 2026-12-03
+
+### Changed
+- **`SwiftSecureFileStore` floor raised to 1.0.0** (from 0.1.0): that package's Phase B — migrating every
+  consumer it was designed for, `SecureIdentityFiles` among them — is complete, and 1.0.0 is a stability
+  declaration over 0.1.1 with no API change. All 469 tests pass unchanged.
+
+## [0.13.1] - 2026-12-03
+
+### Changed
+- **`SecureIdentityFiles` is now a thin wrapper over `SwiftSecureFileStore`** (new dependency, `from: "0.1.0"`), Phase B of that package's own design proposal: the owner-only/no-symlink/atomic-replace rules it enforces are implemented once, shared with every other secure file store in the portfolio, instead of reimplemented here. `Stamp` and `Failure` keep their existing names and cases — mapped internally from `FileStamp`/`FileStoreError` — so no caller's code changes. All 469 existing tests pass unchanged, which is also the mutation check: every refusal case `Failure` names is already asserted directly against this type.
+
 ## [0.13.0] — 2026-12-01
 
 Per-key metadata, a revocation that is a mark rather than a deletion, and last-used data kept off the authentication path. **Additive and backward compatible for files:** a 0.12.0 directory loads unchanged and its keys list with empty metadata, and a file written by 0.13.0 still loads in an older reader (see "Older readers").
@@ -669,7 +690,10 @@ passphrase is safely stored, because no store yet accepts one.
 
 The proposal came before the code, which is why the code it produced is the shape it is.
 
-[Unreleased]: https://github.com/jpurnell/swift-identity/compare/0.13.0...HEAD
+[Unreleased]: https://github.com/jpurnell/swift-identity/compare/0.14.0...HEAD
+[0.14.0]: https://github.com/jpurnell/swift-identity/compare/0.13.2...0.14.0
+[0.13.2]: https://github.com/jpurnell/swift-identity/compare/0.13.1...0.13.2
+[0.13.1]: https://github.com/jpurnell/swift-identity/compare/0.13.0...0.13.1
 [0.13.0]: https://github.com/jpurnell/swift-identity/releases/tag/0.13.0
 [0.12.0]: https://github.com/jpurnell/swift-identity/releases/tag/0.12.0
 [0.11.0]: https://github.com/jpurnell/swift-identity/releases/tag/0.11.0

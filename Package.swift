@@ -50,6 +50,9 @@ let package = Package(
         // unpredictability is the contract of everything this package mints.
         .package(url: "https://github.com/jpurnell/SwiftDeterminism.git", from: "1.1.0"),
         .package(url: "https://github.com/swiftlang/swift-docc-plugin", from: "1.4.3"),
+        // The file-mechanics layer `SecureIdentityFiles` wraps — see its doc comment. Phase B of
+        // SwiftSecureFileStore's own proposal; no other type in this package depends on it.
+        .package(url: "https://github.com/jpurnell/SwiftSecureFileStore.git", from: "1.0.0"),
     ],
     targets: [
         .target(
@@ -61,6 +64,7 @@ let package = Package(
                 // CommonCrypto, which is Darwin-only and would make the passphrase path stop
                 // existing on Linux rather than merely being slower there.
                 .product(name: "_CryptoExtras", package: "swift-crypto"),
+                .product(name: "SwiftSecureFileStore", package: "SwiftSecureFileStore"),
             ],
             swiftSettings: [
                 .enableUpcomingFeature("ApproachableConcurrency"),
