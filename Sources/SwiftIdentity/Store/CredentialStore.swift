@@ -133,9 +133,54 @@ public protocol CredentialStore: Sendable {
     /// registered key, the stored scheme), never from the credential, which could claim any.
     /// It reaches no caller: ``Authenticator`` folds it into ``Authentication``.
     func resolveVerifying(_ credential: any Credential) async -> (Resolution, algorithm: String?)
+
+    /// Resolves a credential and, for a passphrase that verified against a digest the deployment
+    /// no longer writes, reports that or replaces the digest, as `mode` asks.
+    ///
+    /// **The one call that can change what is stored, and only when asked.** ``resolve(_:)`` and
+    /// ``resolveVerifying(_:)`` never report and never write. A requirement with a default, so
+    /// every existing store keeps compiling: the default resolves as ``resolveVerifying(_:)`` does
+    /// and answers ``PassphraseUpgrade/unsupported``.
+    ///
+    /// A store that implements it must hold to this, which `ConformanceSuite` checks for a store
+    /// claiming the capability:
+    ///
+    /// - The ``Resolution`` is exactly what ``resolve(_:)`` would give. An upgrade that fails is
+    ///   reported in the third element and never turns a correct passphrase into a refusal.
+    /// - Nothing is written unless the resolution is ``Resolution/verified(_:)``: not for a wrong
+    ///   passphrase, and not for a right one whose subject is revoked or whose line has expired,
+    ///   where a slower refusal would say the passphrase was right.
+    /// - With ``PassphraseUpgradeMode/report`` nothing is written at all.
+    /// - The replacement comes from the passphrase just verified
+    ///   (``PassphraseUpgradeMode/replacement(for:under:)``), and replaces only the digest that
+    ///   was verified against.
+    ///
+    /// - A call whose mode ``PassphraseUpgradeMode/isFollowUp`` records no second `verified` event
+    ///   in the store's audit; a replacement is recorded with ``IdentityAudit/recordUpgrade(_:)``.
+    ///
+    /// **Every reader and every administration tool of a file-backed store must be on 0.16.0 or
+    /// later before any process asks for a rewrite**: see ``PassphraseUpgradeMode``.
+    ///
+    /// - Parameters:
+    ///   - credential: The proof presented by the caller.
+    ///   - mode: ``PassphraseUpgradeMode/report``, or a rewrite made for this one sign-in.
+    /// - Returns: The resolution and algorithm, as ``resolveVerifying(_:)`` gives them, and what
+    ///   was found or done about the stored digest.
+    func resolveVerifying(
+        _ credential: any Credential, upgrading mode: PassphraseUpgradeMode
+    ) async -> (Resolution, algorithm: String?, upgrade: PassphraseUpgrade)
 }
 
 extension CredentialStore {
+    /// ``resolveVerifying(_:)``, and ``PassphraseUpgrade/unsupported``: nothing is reported and
+    /// nothing is written.
+    public func resolveVerifying(
+        _ credential: any Credential, upgrading mode: PassphraseUpgradeMode
+    ) async -> (Resolution, algorithm: String?, upgrade: PassphraseUpgrade) {
+        let (resolution, algorithm) = await resolveVerifying(credential)
+        return (resolution, algorithm: algorithm, upgrade: .unsupported)
+    }
+
     /// ``resolve(_:)``, with no algorithm.
     public func resolveVerifying(_ credential: any Credential) async -> (Resolution, algorithm: String?) {
         (await resolve(credential), algorithm: nil)

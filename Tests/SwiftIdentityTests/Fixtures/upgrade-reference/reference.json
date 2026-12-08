@@ -1,0 +1,89 @@
+{
+  "argon2Parameters": "m=19456,t=2,p=1",
+  "pepper": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+  "retiredPepper": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+  "subjects": {
+    "ada": {
+      "secret": "iccSBPT7xnQO_W1lp5u9lGKxEf5N6uThLB3dx1l06XY",
+      "stored": "pbkdf2-sha256-c1$600000$iWX93VGdzYBldbbbmW630Q$Cac3ZYFJVjooh2LAWyzdANjBvo-5EdLzN2jiw0Q5f90",
+      "upgraded": {
+        "argon2id-c1": "argon2id-c1$m=19456,t=2,p=1$oKGio6SlpqeoqaqrrK2urw$keavzd3pOrYee0vJ0jwGrYcAG1R8B7ErOABY2nlag3E",
+        "pbkdf2-sha512-c1": "pbkdf2-sha512-c1$300000$oKGio6SlpqeoqaqrrK2urw$x1LY2SxYthDYgAuoaV4s8vpMezNosTKyfmQWToRTOFU741Ba9mctdBSqebsrRvCrD8rKRjEw9PFuKgiiUg8eHg",
+        "pbkdf2-sha512-c1+pepper": "pbkdf2-sha512-c1+p89c7460452eddff1$300000$oKGio6SlpqeoqaqrrK2urw$hyx31ghs7ue8tqaRPwhwPNCcV1bKvXPRCk69CX4-BFo"
+      }
+    },
+    "argon": {
+      "secret": "argon2id at the profile's cost",
+      "stored": "argon2id-c1$m=19456,t=2,p=1$YWJjZGVmZ2hpamtsbW5vcA$ywgl9FU7iuc53aQxYMHgZwcOdfgKqUo-G-HvMJOeFFk",
+      "upgraded": {
+        "argon2id-c1": "argon2id-c1$m=19456,t=2,p=1$oKGio6SlpqeoqaqrrK2urw$mKta6Ltfl4lTdXV-G7s364l6e7zJtYFOffvLQ4OgFQU",
+        "pbkdf2-sha512-c1": "pbkdf2-sha512-c1$300000$oKGio6SlpqeoqaqrrK2urw$o5feLWZfglHqe8KWzkH_gpkYHhXGPGXucisG3OAPk7PSQ6N8IQcG18KZi_lz4lHPHfb-aj9n8_AEqB2T_gU_kw",
+        "pbkdf2-sha512-c1+pepper": "pbkdf2-sha512-c1+p89c7460452eddff1$300000$oKGio6SlpqeoqaqrrK2urw$Oxf0NfjXpvAjVGDI0lNBNPeA-Ltj-z2TQNHQY__MtW8"
+      }
+    },
+    "current": {
+      "secret": "already current, nothing to do",
+      "stored": "pbkdf2-sha512-c1$300000$MTIzNDU2Nzg5Ojs8PT4_QA$TMM7hjVWc2ABH7Budlm5OhDcpzrV4lfG0DT9KDZx9TNUzS5N5gH3WfP9womhashg6TKw_p3F8SzrZguD0DEWCQ",
+      "upgraded": {
+        "argon2id-c1": "argon2id-c1$m=19456,t=2,p=1$oKGio6SlpqeoqaqrrK2urw$aZGLvZ1Q5N3Hak87d2bxv8OobKF36r3iJSMFsOuCNsc",
+        "pbkdf2-sha512-c1": "pbkdf2-sha512-c1$300000$oKGio6SlpqeoqaqrrK2urw$Mc6MGUa99UQciU-DSPGnfyElT36yPoXsvA7TimyYwWQw9K3bP7khV4oxjs5nAjc7MRR1mNnlyQWUS-HAuxrkXw",
+        "pbkdf2-sha512-c1+pepper": "pbkdf2-sha512-c1+p89c7460452eddff1$300000$oKGio6SlpqeoqaqrrK2urw$Pca-AZc4QfxJzR1mRRgquJnywdes1Tf0gGs1-0DMzuQ"
+      }
+    },
+    "floor256": {
+      "secret": "below the sha256 write floor",
+      "stored": "pbkdf2-sha256-c1$250000$ERITFBUWFxgZGhscHR4fIA$pQjUqQBF4Kfrr9MTCwMb1xgQ1mn5uubdqsBvImAr24Y",
+      "upgraded": {
+        "argon2id-c1": "argon2id-c1$m=19456,t=2,p=1$oKGio6SlpqeoqaqrrK2urw$b0XuQ79IJk-ZR3zRnEAA7mXkGQzPfDjcd0yrUpEyVYI",
+        "pbkdf2-sha512-c1": "pbkdf2-sha512-c1$300000$oKGio6SlpqeoqaqrrK2urw$pci5GPv3UbE5FPTe1ubA8NzV3XntaVpaLgLViOQ4ou-mRHyNVsTmRm3vUAJT_8iyHZ-dVyB6LG3aOZsCeigYkw",
+        "pbkdf2-sha512-c1+pepper": "pbkdf2-sha512-c1+p89c7460452eddff1$300000$oKGio6SlpqeoqaqrrK2urw$aVmXX9RruSIe_FCX4Aa4FYB52F8Xjro-WvmxQTcwCnI"
+      }
+    },
+    "floor512": {
+      "secret": "below the sha512 write floor",
+      "stored": "pbkdf2-sha512-c1$210000$ISIjJCUmJygpKissLS4vMA$runUioYWji5YN5BGSsay502plbaGc53Y1eT-XOMkiklnPAWmRT51h3Y_J_v2BqFKQvKdMu0FSRnRm66qP-QMrw",
+      "upgraded": {
+        "argon2id-c1": "argon2id-c1$m=19456,t=2,p=1$oKGio6SlpqeoqaqrrK2urw$L3WqJRxDUPObETER5jjwcJj367sFYSLyRMtcTYW6pn0",
+        "pbkdf2-sha512-c1": "pbkdf2-sha512-c1$300000$oKGio6SlpqeoqaqrrK2urw$qBhnY87ACLytD6mtuCkRZPw8FQtWQcvtDJ4bvSKUGq-FfXrOXt1ParvDDKmkVchM0byYQsOT0Yf6LZEtvTuEXg",
+        "pbkdf2-sha512-c1+pepper": "pbkdf2-sha512-c1+p89c7460452eddff1$300000$oKGio6SlpqeoqaqrrK2urw$v4lNYZ7soTT9nf0myYljiEoW9xFUdnfQlyoUsmdiH2A"
+      }
+    },
+    "legacy": {
+      "secret": "caf\u00e9 correct horse battery",
+      "stored": "pbkdf2-sha256$600000$AQIDBAUGBwgJCgsMDQ4PEA$mw2-CZptiZP5OglKFHa3y_OM6szY3BCM3zwG-pWAd_Q",
+      "upgraded": {
+        "argon2id-c1": "argon2id-c1$m=19456,t=2,p=1$oKGio6SlpqeoqaqrrK2urw$dGB4fPyIzLwBs2UN3eHnJu-6ykHn6i3ws_p2HzturLA",
+        "pbkdf2-sha512-c1": "pbkdf2-sha512-c1$300000$oKGio6SlpqeoqaqrrK2urw$MGbAQIkq-iQktKtkpVpob-9TAkPanugOT9zfJoJDr2BP4mSjuKWO-17e0XHH7seIm88wvCR5JRb9c7GlMtM6Dw",
+        "pbkdf2-sha512-c1+pepper": "pbkdf2-sha512-c1+p89c7460452eddff1$300000$oKGio6SlpqeoqaqrrK2urw$2v85fOsBU9xuQQ8G7hjDOUsTNYCYvB5u5AA90O_eY5E"
+      }
+    },
+    "lin": {
+      "secret": "9Cqs-hRuQpu-UCqJ92D-AhDLsyBOormj1gvbx066rhE",
+      "stored": "pbkdf2-sha256-c1$600000$gTn74zDPlCAhXq4TTRWmcQ$SGYNMJgS3Xi6XA--qwdcmzdnhUa4w8OA_ZtkBmgTqoM",
+      "upgraded": {
+        "argon2id-c1": "argon2id-c1$m=19456,t=2,p=1$oKGio6SlpqeoqaqrrK2urw$0pkKgvJKGyYcWaeFA8lCClvOFUbT5nskqEk4rP5TCoc",
+        "pbkdf2-sha512-c1": "pbkdf2-sha512-c1$300000$oKGio6SlpqeoqaqrrK2urw$wLbuo7q8FEOOJDpO5ieeI5oypDzQqW5-sad773aHYm98KEnUNZwD3hx7A11xaL_KzI_ZDVquxa2_ToOlFz33Cw",
+        "pbkdf2-sha512-c1+pepper": "pbkdf2-sha512-c1+p89c7460452eddff1$300000$oKGio6SlpqeoqaqrrK2urw$7AsO185ptdsDMZIwuXigAo0BUBECdyVn7BayzRhvxwk"
+      }
+    },
+    "peppered": {
+      "secret": "peppered on the older base",
+      "stored": "pbkdf2-sha256-c1+p89c7460452eddff1$600000$QUJDREVGR0hJSktMTU5PUA$hN7oZggtBNKZXxqlzOTaXHOEdi4McHQd9Rt9ZYmXzrc",
+      "upgraded": {
+        "argon2id-c1": "argon2id-c1$m=19456,t=2,p=1$oKGio6SlpqeoqaqrrK2urw$uPRDVgQAcExKdmzeUlDR3Mf9_DG1oOw8rQuysnwbaAk",
+        "pbkdf2-sha512-c1": "pbkdf2-sha512-c1$300000$oKGio6SlpqeoqaqrrK2urw$8jl8NC5rwh4yni8Spi8E20z0G4iidG4mrIbnT-oU_uicC4nhfUdOAgaN0GgwfLytbENPXlH7ryfF1xZcfHRkZg",
+        "pbkdf2-sha512-c1+pepper": "pbkdf2-sha512-c1+p89c7460452eddff1$300000$oKGio6SlpqeoqaqrrK2urw$sCUDAc5vqjkX0-S2l3soumlDcCqymR8HSNriHTxl_vk"
+      }
+    },
+    "retired": {
+      "secret": "under the retired pepper",
+      "stored": "pbkdf2-sha512-c1+peb8a50f5e24c1baf$300000$UVJTVFVWV1hZWltcXV5fYA$1v9DuKsBmYzhDh-RJgSRrERHJt_hSa4b0Gfx_yeCRic",
+      "upgraded": {
+        "argon2id-c1": "argon2id-c1$m=19456,t=2,p=1$oKGio6SlpqeoqaqrrK2urw$9Dmc53DNXrjkHjIkQxIKRVD2MjVek4-HjfDp7FEV6JA",
+        "pbkdf2-sha512-c1": "pbkdf2-sha512-c1$300000$oKGio6SlpqeoqaqrrK2urw$HsCskQWaUVLk7v5HGTWjYDIq97LlxNO2vrOB2oN1wEQBvEqCN7IZ3yGq0Mg67h1GJBaRg5ltfurPlCALq6ElRQ",
+        "pbkdf2-sha512-c1+pepper": "pbkdf2-sha512-c1+p89c7460452eddff1$300000$oKGio6SlpqeoqaqrrK2urw$Cf2nBUr9RX-XScOsB3nCGwW23Gra0Oy_pnSHTZdDB_g"
+      }
+    }
+  },
+  "upgradeSalt": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"
+}

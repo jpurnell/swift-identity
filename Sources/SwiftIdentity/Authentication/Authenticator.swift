@@ -56,16 +56,88 @@ public struct Authenticator: Sendable {
     /// - Parameter credentials: Everything presented, in order.
     /// - Returns: The authentication, or the reason it was refused.
     public func authenticate(_ credentials: [any Credential]) async -> AuthenticationResolution {
-        guard !credentials.isEmpty else { return .refused(.unknown) }
+        await authenticate(credentials, reporting: false).0
+    }
+
+    /// For the service: the outcome, and what was found or done about each passphrase digest.
+    ///
+    /// The same rules as ``authenticate(_:)``, and the same answer. In addition each store is
+    /// asked, with ``PassphraseUpgradeMode/report``, whether the digest it verified against is one
+    /// its deployment no longer writes.
+    ///
+    /// **Nothing is written unless the whole set authenticated.** Only then, and only if `mode`
+    /// rewrites, is each credential reported as needing an upgrade presented again to the store
+    /// that answered for it, with `mode`. A right passphrase beside a wrong second factor is
+    /// refused in the time a wrong passphrase takes. The store verifies the passphrase a second
+    /// time to upgrade it, so it never writes for something it didn't itself just verify; that
+    /// costs one more derivation, once per subject. The audit still holds one `verified` event
+    /// for the sign-in: the second presentation is marked (``PassphraseUpgradeMode/isFollowUp``)
+    /// and a store records nothing for it but the upgrade itself.
+    ///
+    /// **Every reader and every administration tool of the stores' files must be on 0.16.0 or
+    /// later before any process asks for a rewrite**; see ``PassphraseUpgradeMode``.
+    ///
+    /// One mode carries one salt. A set holding two passphrases that both need upgrading would
+    /// salt both replacements alike; present one passphrase per sign-in.
+    ///
+    /// ```swift
+    /// func signIn(_ credentials: [any Credential], with authenticator: Authenticator) async -> Authentication? {
+    ///     var generator = SystemRandomNumberGenerator()
+    ///     let (resolution, upgrades) = await authenticator.authenticate(
+    ///         credentials, upgrading: .rewrite(using: &generator))
+    ///     for case .failed(let mark, let reason) in upgrades {
+    ///         print("\(mark.subjectID) stays on \(mark.from): \(reason)")
+    ///     }
+    ///     guard case .authenticated(let authentication) = resolution else { return nil }
+    ///     return authentication
+    /// }
+    /// ```
+    ///
+    /// - Parameters:
+    ///   - credentials: Everything presented, in order.
+    ///   - mode: ``PassphraseUpgradeMode/report``, or a rewrite made for this one sign-in.
+    /// - Returns: The authentication or the reason it was refused, and one ``PassphraseUpgrade``
+    ///   per credential, in order; none when the set was refused.
+    public func authenticate(
+        _ credentials: [any Credential], upgrading mode: PassphraseUpgradeMode
+    ) async -> (AuthenticationResolution, upgrades: [PassphraseUpgrade]) {
+        let (resolution, answers) = await authenticate(credentials, reporting: true)
+        guard case .authenticated = resolution else { return (resolution, upgrades: []) }
+        var upgrades: [PassphraseUpgrade] = []
+        for (credential, answer) in zip(credentials, answers) {
+            guard mode.writes, case .needed = answer.upgrade, let store = answer.store else {
+                upgrades.append(answer.upgrade)
+                continue
+            }
+            let (again, _, upgrade) = await store.resolveVerifying(credential, upgrading: mode.followingUp())
+            // Refused the second time (the throttle's ledger, say): nothing was written, and it still needs upgrading.
+            if case .verified = again { upgrades.append(upgrade) } else { upgrades.append(answer.upgrade) }
+        }
+        return (resolution, upgrades: upgrades)
+    }
+
+    /// What one credential's store said about upgrading it, and which store that was.
+    private struct UpgradeAnswer {
+        let upgrade: PassphraseUpgrade
+        let store: (any CredentialStore)?
+    }
+
+    /// ``authenticate(_:)``, asking each store about upgrades too when `reporting`.
+    private func authenticate(
+        _ credentials: [any Credential], reporting: Bool
+    ) async -> (AuthenticationResolution, [UpgradeAnswer]) {
+        guard !credentials.isEmpty else { return (.refused(.unknown), []) }
 
         var subjects: [Subject] = []
         var factors: [VerifiedFactor] = []
         var refusal: IdentityEvent.Outcome?
         var keys: [ThrottleKey] = []
+        var answers: [UpgradeAnswer] = []
         // All of them, not stopping at the first refusal: each throttled one must be counted for
         // the attempt it was part of, or a guesser could shield one authenticator behind another.
         for credential in credentials {
-            let (resolution, algorithm, key) = await resolve(credential)
+            let (resolution, algorithm, key, answer) = await resolve(credential, reporting: reporting)
+            answers.append(answer)
             if let key { keys.append(key) }
             switch resolution {
             case .verified(let subject): subjects.append(subject)
@@ -78,32 +150,44 @@ public struct Authenticator: Sendable {
         if let throttle, keys.count > 1 {
             _ = await throttle.disableTogether(keys)
         }
-        if let refusal { return .refused(refusal) }
+        if let refusal { return (.refused(refusal), answers) }
 
         guard let subject = subjects.first, subjects.allSatisfy({ $0.id == subject.id }) else {
             await audit?.record(IdentityEvent(
                 outcome: .subjectMismatch, subjectID: nil,
                 credentialKind: credentials.map(\.kindName).joined(separator: "+"), at: now()
             ))
-            return .refused(.subjectMismatch)
+            return (.refused(.subjectMismatch), answers)
         }
 
         let assurance = Self.assurance(factors: factors, credentials: credentials)
-        return .authenticated(Authentication(subject: subject, factors: factors, assurance: assurance, at: now()))
+        let authentication = Authentication(subject: subject, factors: factors, assurance: assurance, at: now())
+        return (.authenticated(authentication), answers)
     }
 
     /// The first store's answer that isn't "unknown", or unknown; and the throttle key the
     /// credential was counted under, by the first store that throttles it.
-    private func resolve(_ credential: any Credential) async -> (Resolution, String?, ThrottleKey?) {
+    private func resolve(
+        _ credential: any Credential, reporting: Bool
+    ) async -> (Resolution, String?, ThrottleKey?, UpgradeAnswer) {
         var key: ThrottleKey?
         for store in stores {
-            let answer = await store.resolveVerifying(credential)
+            let resolution: Resolution
+            let algorithm: String?
+            var upgrade = PassphraseUpgrade.notNeeded
+            if reporting {
+                (resolution, algorithm, upgrade) = await store.resolveVerifying(credential, upgrading: .report)
+            } else {
+                (resolution, algorithm) = await store.resolveVerifying(credential)
+            }
             if key == nil, let throttling = store as? any ThrottlingCredentialStore {
                 key = await throttling.throttleKey(for: credential)
             }
-            if answer.0 != .refused(.unknown) { return (answer.0, answer.algorithm, key) }
+            if resolution != .refused(.unknown) {
+                return (resolution, algorithm, key, UpgradeAnswer(upgrade: upgrade, store: store))
+            }
         }
-        return (.refused(.unknown), nil, key)
+        return (.refused(.unknown), nil, key, UpgradeAnswer(upgrade: .notNeeded, store: nil))
     }
 
     /// Distinct factor classes decide multi-factor; one phishing-resistant kind lifts it further.

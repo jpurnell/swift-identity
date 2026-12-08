@@ -48,7 +48,8 @@ a trailing consonant.
 
 New digests are written under `pbkdf2-sha512-c1`. Digests 0.7 to 0.14 wrote, `pbkdf2-sha256-c1`,
 keep verifying, and so do the ones 0.6 wrote, `pbkdf2-sha256`, byte for byte;
-``PassphraseVerifier/needsUpgrade(to:)`` says which to re-derive.
+``PassphraseVerifier/needsUpgrade(to:)`` says which to re-derive, and *Upgrading a stored digest
+when its owner signs in*, below, is how they are.
 
 ## The hash, and its two floors
 
@@ -68,6 +69,75 @@ The SHA-512 default is above its floor because 220,000 rounds of SHA-512 took le
 600,000 of SHA-256 on a processor with SHA-2 instructions (58 ms against 69 ms), and 300,000 took
 79 ms: the default didn't get cheaper to guess against when the hash changed. A version before
 0.15.0 can't read `pbkdf2-sha512-c1`, so moving back to one means reissuing those passphrases.
+
+## Upgrading a stored digest when its owner signs in
+
+A digest can only be re-derived from the passphrase, and the verifier holds the passphrase at one
+moment: a successful sign-in. So that's when a digest under an older scheme, or below today's write
+floor, is brought up to what the deployment writes, **if the host asks**. ``CredentialStore/resolve(_:)``
+and ``CredentialStore/resolveVerifying(_:)`` never report and never write. A host calls
+``CredentialStore/resolveVerifying(_:upgrading:)`` with a ``PassphraseUpgradeMode``:
+
+- ``PassphraseUpgradeMode/report`` answers ``PassphraseUpgrade/needed(_:)`` and writes nothing. For a
+  process that doesn't write the store: one whose file an operator's command owns, say.
+- ``PassphraseUpgradeMode/rewrite(using:parameters:)`` also replaces the stored line, with a salt
+  drawn from the caller's generator, under the scheme the store's ``PassphraseSchemes`` write. That
+  is a pepper if the deployment writes one, and Argon2id only under a profile that chose it.
+
+```swift
+import SwiftIdentity
+
+func signIn(subjectID: String, typed: String, store: any CredentialStore) async -> Subject? {
+    var generator = SystemRandomNumberGenerator()
+    let (resolution, _, upgrade) = await store.resolveVerifying(
+        Passphrase(subjectID: subjectID, secret: typed), upgrading: .rewrite(using: &generator))
+    switch upgrade {
+    case .upgraded(let mark): print("\(mark.subjectID): \(mark.from) -> \(mark.to)")
+    case .failed(let mark, let reason): print("\(mark.subjectID) stays on \(mark.from): \(reason)")
+    case .notNeeded, .needed, .superseded, .busy, .unsupported: break
+    }
+    guard case .verified(let subject) = resolution else { return nil }
+    return subject
+}
+
+var generator = SystemRandomNumberGenerator()
+print(PassphraseUpgradeMode.rewrite(using: &generator).writes, PassphraseUpgradeMode.report.writes)
+// true false
+```
+
+What holds, and is tested:
+
+- **Only after the sign-in is verified.** A wrong passphrase changes nothing and does no extra work.
+  Neither does a right one that is refused anyway (a revoked subject, an expired line, a second
+  factor that failed in ``Authenticator/authenticate(_:upgrading:)``), because a refusal that took
+  one derivation longer would say the passphrase was right.
+- **An upgrade that isn't written never refuses a sign-in.** A read-only file, a write that fails:
+  the answer is still `verified`, the old digest still stands, and the reason comes back as
+  ``PassphraseUpgrade/failed(_:_:)``, which holds a subject ID, two scheme identifiers and the
+  reason, and nothing secret.
+- **A sign-in doesn't wait for the lock.** The upgrade tries it once. If an administrator or
+  another sign-in holds it, the answer is ``PassphraseUpgrade/busy(_:)``: nothing went wrong, and
+  the digest is upgraded at a later sign-in.
+- **One line changes, atomically.** ``FileCredentialStore`` replaces only a line byte-equal to the
+  one it verified against, under an exclusive lock, by a rename, after checking the result loads.
+  A reader sees the old file or the new one. Of several sign-ins at once exactly one upgrades;
+  the others answer `busy`, or ``PassphraseUpgrade/superseded(_:)`` if the line had already gone.
+  ``IdentityDirectory`` takes the same lock for every change, waiting up to ten seconds for it.
+- **One sign-in, one `verified` event.** A replacement is told to the audit separately, through
+  ``IdentityAudit/recordUpgrade(_:)``, as a ``PassphraseUpgradeEvent``: the subject and the two
+  scheme identifiers. An audit that doesn't implement it is told nothing more than before.
+- **An upgrade restarts that subject's failed-attempt count, once.** The new digest has a fresh
+  salt, and the throttle counts under a key derived from the salt, so the count begins again under
+  a new key and the old ledger entry is orphaned. It happens only after a correct passphrase, which
+  would have cleared the count anyway. A passphrase disabled at the ceiling can't be upgraded: it
+  is refused unchecked.
+
+**Before any process asks for a rewrite, every reader and every administration tool of that
+verifiers file must be on 0.16.0 or later.** An upgraded line is `pbkdf2-sha512-c1` under the
+standard schemes, and a version before 0.15.0 refuses the whole verifiers file when it meets that
+identifier. A version before 0.16.0 changes the files without taking the lock, so an administrator
+using one and an upgrade can erase each other's change. A reader on 0.15.0 can read an upgraded
+file; the rule is 0.16.0 for everything so there is one version to check.
 
 ## Blocklists, with the reason
 

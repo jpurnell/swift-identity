@@ -167,6 +167,24 @@ public actor ReloadingCredentialStore: ThrottlingCredentialStore {
         await current().resolveVerifying(credential, from: source)
     }
 
+    /// Resolves a passphrase and reports or replaces an outdated digest, as ``FileCredentialStore/resolveVerifying(_:upgrading:)``
+    /// does, then looks at the files at once if the stored line turned out to have changed, whatever the interval: after
+    /// an upgrade, or after finding that another sign-in or an administrator got there first. The next sign-in is then
+    /// verified against the line that is stored.
+    ///
+    /// **Every reader and every administration tool of these files must be on 0.16.0 or later before any process asks for a
+    /// rewrite**; see ``PassphraseUpgradeMode``.
+    public func resolveVerifying(
+        _ credential: any Credential, upgrading mode: PassphraseUpgradeMode
+    ) async -> (Resolution, algorithm: String?, upgrade: PassphraseUpgrade) {
+        let answer = await current().resolveVerifying(credential, upgrading: mode)
+        switch answer.upgrade {
+        case .upgraded, .superseded: reload()
+        case .notNeeded, .needed, .busy, .failed, .unsupported: break
+        }
+        return answer
+    }
+
     /// The key a credential's attempts are counted under, from the current files.
     public nonisolated func throttleKey(for credential: any Credential) -> ThrottleKey? {
         current().throttleKey(for: credential)

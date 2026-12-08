@@ -18,6 +18,20 @@ it verified with through ``CredentialStore/resolveVerifying(_:)``. It must pass 
 caller, a honeypot is reported to the service. Claim the capabilities you offer; claiming one
 without the fixture that tests it is inconclusive, never a pass.
 
+**Upgrading passphrase digests is optional.** ``CredentialStore/resolveVerifying(_:upgrading:)`` has
+a default that resolves as before and answers ``PassphraseUpgrade/unsupported``, so a store that
+does nothing about it declares exactly that and passes the suite unchanged. A store that implements
+it claims the suite's `passphraseUpgrade` capability, which is deliberately not in `all`, and
+supplies a passphrase stored under a scheme it no longer writes. The suite then checks that
+reporting writes nothing, that a wrong passphrase upgrades nothing, and that the upgraded passphrase
+still verifies and is no longer reported. Derive the replacement with
+``PassphraseUpgradeMode/replacement(for:under:)``, only from a passphrase the store has just
+verified, and replace only the digest that was verified against. If the store can't write just
+now, answer ``PassphraseUpgrade/busy(_:)`` and let a later sign-in do it; never make a sign-in wait.
+When the mode's ``PassphraseUpgradeMode/isFollowUp`` is set, the same sign-in has already been
+recorded as verified, so record no second event; record a replacement with
+``IdentityAudit/recordUpgrade(_:)``.
+
 ## A passphrase scheme
 
 A ``PassphraseScheme`` derives bytes; it never compares them, so a scheme from outside can't skip

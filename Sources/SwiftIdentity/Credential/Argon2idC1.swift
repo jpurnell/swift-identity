@@ -39,6 +39,9 @@ public struct Argon2idC1: PassphraseScheme {
     /// The scheme, with no state of its own.
     public init() {}
 
+    /// OWASP's recommended minimum, `m=19456,t=2,p=1`: what ``PassphrasePolicy/owasp`` writes.
+    public var defaultParameters: String? { Self.owaspMinimumParameters }
+
     /// `m=<KiB>,t=<passes>,p=<lanes>`, canonical decimals that ``Argon2id`` accepts.
     public func isValid(parameters: String) -> Bool { Self.argon2(parameters) != nil }
 

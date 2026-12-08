@@ -25,6 +25,10 @@ public struct ConformanceSuite: Sendable {
         case throttlingIsPerSubject = "one subject's failures do not lock out another"
         case canonicallyEquivalentPassphrasesMatch = "a passphrase matches however its characters were encoded"
         case algorithmIsReported = "the store reports the algorithm it verified with"
+        case upgradeModeChangesNoAnswer = "asking about an upgrade never changes who a credential resolves to"
+        case outdatedPassphraseIsReported = "an outdated passphrase digest is reported, and reporting writes nothing"
+        case wrongPassphraseUpgradesNothing = "a wrong passphrase upgrades nothing"
+        case upgradedPassphraseVerifies = "an upgraded passphrase verifies under the scheme written and is no longer reported"
     }
 
     /// How a requirement came out.
@@ -129,7 +133,15 @@ public struct ConformanceSuite: Sendable {
         public static let canonicalPassphrases = Capabilities(rawValue: 1 << 5)
         /// The store reports the algorithm it verified with, through `resolveVerifying(_:)`.
         public static let algorithmRecords = Capabilities(rawValue: 1 << 6)
-        /// Everything a file-backed store is expected to do.
+        /// The store reports a passphrase digest its deployment no longer writes, and replaces it
+        /// when asked, through `resolveVerifying(_:upgrading:)`.
+        ///
+        /// **Not in ``all``**, so a store that passed before this capability existed still passes
+        /// unchanged. A store that doesn't claim it keeps the protocol's default and answers
+        /// `PassphraseUpgrade.unsupported`.
+        public static let passphraseUpgrade = Capabilities(rawValue: 1 << 7)
+        /// Everything a file-backed store is expected to do, except ``passphraseUpgrade``, which a
+        /// store opts into.
         public static let all: Capabilities = [
             .revocation, .honeypot, .expiry, .externalIdentity, .throttling,
             .canonicalPassphrases, .algorithmRecords,
@@ -213,6 +225,46 @@ public struct ConformanceSuite: Sendable {
             }
         }
 
+        /// What the upgrade requirements need, for a store that claims ``Capabilities/passphraseUpgrade``.
+        public struct PassphraseUpgrades: Sendable {
+            /// A passphrase the store holds, for an active subject, under a scheme its deployment
+            /// no longer writes. **The suite upgrades it**: prime the store with one made for that.
+            public let outdated: Passphrase
+            /// The same subject with a secret that isn't its passphrase.
+            public let wrong: Passphrase
+            /// The identifier of the scheme the store writes, such as `pbkdf2-sha512-c1`.
+            public let writtenAlgorithm: String
+            /// The same storage opened again, for a store that reads its storage once and so can't
+            /// see its own write. Nil when the store itself sees it.
+            public let reopen: (@Sendable () async -> any CredentialStore)?
+            /// The rewrite the wrong passphrase is presented with, which must change nothing.
+            let refusedRewrite: PassphraseUpgradeMode
+            /// The rewrite the outdated passphrase is upgraded with.
+            let rewrite: PassphraseUpgradeMode
+
+            /// Describes what is needed to exercise an upgrade.
+            ///
+            /// - Parameters:
+            ///   - outdated: A passphrase the store holds under a scheme it no longer writes.
+            ///   - wrong: The same subject with a secret that isn't its passphrase.
+            ///   - writtenAlgorithm: The identifier of the scheme the store writes.
+            ///   - reopen: The same storage opened again, for a store that reads it once.
+            ///   - generator: Where the suite's two rewrites draw their salts: the suite chooses
+            ///     no randomness of its own, as nothing else in the package does.
+            public init<Generator: RandomNumberGenerator>(
+                outdated: Passphrase, wrong: Passphrase, writtenAlgorithm: String,
+                reopen: (@Sendable () async -> any CredentialStore)? = nil,
+                using generator: inout Generator
+            ) {
+                self.outdated = outdated
+                self.wrong = wrong
+                self.writtenAlgorithm = writtenAlgorithm
+                self.reopen = reopen
+                self.refusedRewrite = .rewrite(using: &generator)
+                self.rewrite = .rewrite(using: &generator)
+            }
+        }
+
         /// What this store claims to support.
         public let capabilities: Capabilities
         /// The subject the suite verifies against.
@@ -240,6 +292,9 @@ public struct ConformanceSuite: Sendable {
         /// encode differently (an accented letter, say). The suite presents it both ways.
         public let canonicalPassphrase: Passphrase?
 
+        /// Supplied only by a store claiming ``Capabilities/passphraseUpgrade``.
+        public let passphraseUpgrades: PassphraseUpgrades?
+
         /// Describes a store to the suite.
         ///
         /// Grouped rather than flat: this took twelve parameters when every fixture sat at the
@@ -252,7 +307,8 @@ public struct ConformanceSuite: Sendable {
             throttling: Throttling? = nil,
             externalForActiveSubject: (any Credential)? = nil,
             activeAsAnotherKind: (any Credential)? = nil,
-            canonicalPassphrase: Passphrase? = nil
+            canonicalPassphrase: Passphrase? = nil,
+            passphraseUpgrades: PassphraseUpgrades? = nil
         ) {
             self.capabilities = capabilities
             self.active = active
@@ -261,6 +317,7 @@ public struct ConformanceSuite: Sendable {
             self.externalForActiveSubject = externalForActiveSubject
             self.activeAsAnotherKind = activeAsAnotherKind
             self.canonicalPassphrase = canonicalPassphrase
+            self.passphraseUpgrades = passphraseUpgrades
         }
     }
 
@@ -361,6 +418,8 @@ public struct ConformanceSuite: Sendable {
         // passphrase presented after it would be refused for that reason, not for its encoding.
         results.append(await canonicalPassphrases(control: resolvesAnything))
         results.append(await algorithmReporting())
+        results.append(await upgradeModeChangesNoAnswer(control: resolvesAnything))
+        results.append(contentsOf: await passphraseUpgrades())
         results.append(contentsOf: await throttling(control: resolvesAnything))
         return Report(results: results)
     }
@@ -412,6 +471,102 @@ public struct ConformanceSuite: Sendable {
         }
         return check(requirement, algorithm == expected,
                      "reported \(algorithm ?? "no algorithm"), expected \(expected)")
+    }
+
+    /// Asking a store about upgrades, in the mode that never writes, gives the answer `resolve` gives.
+    ///
+    /// For every store, claimed or not: the protocol's default passes by construction, and a store
+    /// that overrides the method must not have made a sign-in depend on it.
+    private func upgradeModeChangesNoAnswer(control resolvesAnything: Bool) async -> Result {
+        let requirement = Requirement.upgradeModeChangesNoAnswer
+        let asked = await store.resolveVerifying(fixtures.active.credential, upgrading: .report).0
+        let unknown = await store.resolveVerifying(fixtures.refusals.unknown, upgrading: .report).0
+        guard resolvesAnything else {
+            return Result(requirement: requirement, verdict: .inconclusive,
+                          detail: "this store resolves nothing, so two refusals agreeing proves nothing")
+        }
+        guard case .verified(let subject) = asked, subject.id == fixtures.active.id else {
+            return Result(requirement: requirement, verdict: .failed,
+                          detail: "the active credential resolves, and asked about an upgrade it was answered \(asked)")
+        }
+        guard case .refused = unknown else {
+            return Result(requirement: requirement, verdict: .failed,
+                          detail: "an unrecognised credential, asked about an upgrade, was answered \(unknown)")
+        }
+        return Result(requirement: requirement, verdict: .passed, detail: "the answers `resolve` gives")
+    }
+
+    /// The three upgrade requirements, for a store that claims ``Capabilities/passphraseUpgrade``.
+    ///
+    /// In order, on one passphrase: reported twice (so reporting wrote nothing), a wrong secret
+    /// asked to rewrite (so a failure wrote nothing), then the right one asked to rewrite, and
+    /// the result presented again.
+    private func passphraseUpgrades() async -> [Result] {
+        let requirements: [Requirement] = [
+            .outdatedPassphraseIsReported, .wrongPassphraseUpgradesNothing, .upgradedPassphraseVerifies,
+        ]
+        func all(_ verdict: Verdict, _ detail: String, from index: Int = 0) -> [Result] {
+            requirements.dropFirst(index).map { Result(requirement: $0, verdict: verdict, detail: detail) }
+        }
+        guard fixtures.capabilities.contains(.passphraseUpgrade) else { return all(.notClaimed, "not claimed") }
+        guard let upgrades = fixtures.passphraseUpgrades else {
+            return all(.inconclusive, "claimed, but no passphraseUpgrades fixture was supplied")
+        }
+        let subjectID = upgrades.outdated.subjectID
+        func isNeeded(_ answer: (Resolution, algorithm: String?, upgrade: PassphraseUpgrade)) -> Bool {
+            guard case .verified(let subject) = answer.0, subject.id == subjectID,
+                  case .needed(let mark) = answer.upgrade else { return false }
+            return mark.subjectID == subjectID && mark.to == upgrades.writtenAlgorithm
+        }
+
+        let first = await store.resolveVerifying(upgrades.outdated, upgrading: .report)
+        guard case .verified = first.0 else {
+            return all(.inconclusive, "the outdated fixture passphrase didn't verify: \(first.0)")
+        }
+        guard isNeeded(first) else {
+            return [Result(requirement: requirements[0], verdict: .failed,
+                           detail: "a passphrase the fixtures call outdated was answered \(first.upgrade), not needed for \(upgrades.writtenAlgorithm)")]
+                + all(.inconclusive, "nothing was reported as outdated, so nothing can be upgraded", from: 1)
+        }
+        let second = await store.resolveVerifying(upgrades.outdated, upgrading: .report)
+        var results = [check(requirements[0], isNeeded(second),
+                             "asked a second time it was answered \(second.upgrade): reporting changed what is stored")]
+
+        let wrong = await store.resolveVerifying(upgrades.wrong, upgrading: upgrades.refusedRewrite)
+        let afterWrong = await store.resolveVerifying(upgrades.outdated, upgrading: .report)
+        if case .verified = wrong.0 {
+            results.append(Result(requirement: requirements[1], verdict: .inconclusive,
+                                  detail: "the fixture's wrong passphrase verified"))
+        } else if wrong.upgrade != .notNeeded {
+            results.append(Result(requirement: requirements[1], verdict: .failed,
+                                  detail: "a refused passphrase was answered \(wrong.upgrade): the refusal says what is stored"))
+        } else {
+            results.append(check(requirements[1], isNeeded(afterWrong),
+                                 "after a wrong passphrase asked to rewrite, the right one was answered \(afterWrong.0), \(afterWrong.upgrade)"))
+        }
+        guard isNeeded(afterWrong) else {
+            return results + all(.inconclusive, "the passphrase no longer verifies as outdated, so its upgrade can't be judged", from: 2)
+        }
+
+        let upgraded = await store.resolveVerifying(upgrades.outdated, upgrading: upgrades.rewrite)
+        guard case .verified = upgraded.0, case .upgraded(let mark) = upgraded.upgrade,
+              mark.subjectID == subjectID, mark.to == upgrades.writtenAlgorithm else {
+            return results + [Result(requirement: requirements[2], verdict: .failed,
+                                     detail: "asked to rewrite, it was answered \(upgraded.0), \(upgraded.upgrade)")]
+        }
+        let after = await upgrades.reopen?() ?? store
+        let again = await after.resolveVerifying(upgrades.outdated, upgrading: .report)
+        let stillRefused = await after.subject(for: upgrades.wrong) == nil
+        guard case .verified(let subject) = again.0, subject.id == subjectID else {
+            return results + [Result(requirement: requirements[2], verdict: .failed,
+                                     detail: "after the upgrade the passphrase was answered \(again.0): the upgrade broke the sign-in")]
+        }
+        guard again.upgrade == .notNeeded, again.algorithm == nil || again.algorithm == upgrades.writtenAlgorithm else {
+            return results + [Result(requirement: requirements[2], verdict: .failed,
+                                     detail: "after the upgrade it was answered \(again.upgrade) under \(again.algorithm ?? "no algorithm"): "
+                                         + "nothing was stored, or the store doesn't see its own write (supply `reopen`)")]
+        }
+        return results + [check(requirements[2], stillRefused, "after the upgrade a wrong passphrase verified")]
     }
 
     /// A requirement that the store must *refuse* — meaningful only if it accepts something.

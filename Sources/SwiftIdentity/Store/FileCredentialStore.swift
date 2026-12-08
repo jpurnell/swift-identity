@@ -12,6 +12,9 @@ import Darwin
 /// This type is immutable: a change to the files has no effect on it. A service that must notice an enrolment, a rotation or a
 /// revocation while it runs wraps it in ``ReloadingCredentialStore``, which rebuilds it with the same options.
 ///
+/// It writes the verifiers file in one case only, and only when asked: ``resolveVerifying(_:upgrading:)`` with a rewriting
+/// ``PassphraseUpgradeMode``, which replaces an outdated passphrase digest after its owner has signed in. No other call writes.
+///
 /// Two files rather than one, so the roster can be read and reviewed without exposing
 /// verifiers: `subjects` says who exists, `verifiers` says what proves them. Only the second
 /// is sensitive, and only the second is ever hard to hand to someone.
@@ -125,6 +128,12 @@ public struct FileCredentialStore: ThrottlingCredentialStore {
     /// Counts verified keys in memory, when a deployment wants last-used data.
     private let usage: KeyUsageRecorder?
     private let now: @Sendable () -> Date
+    /// Where the files are, for the one path that writes: an upgrade at sign-in.
+    private let directory: String
+    /// The schemes the files were read under, and the one an upgrade writes.
+    private let schemes: PassphraseSchemes
+    /// The upgrade's lock wait and its write, which a test replaces.
+    private var upgradeSeams = VerifiersUpgrade.Seams()
 
     /// The roster's file name inside the directory.
     public static let subjectsFile = "subjects"
@@ -133,6 +142,11 @@ public struct FileCredentialStore: ThrottlingCredentialStore {
     /// Named for what it holds. It contains SHA-256 digests and no secrets, and calling it
     /// "credentials" invited both a reader and a static analyser to assume otherwise.
     public static let verifiersFile = "verifiers"
+    /// The lock file's name inside the directory. Whatever changes the verifiers file holds an
+    /// exclusive `flock` on this file for the length of the change: every ``IdentityDirectory``
+    /// change, which waits for it, and an upgrade at sign-in (``PassphraseUpgradeMode``), which
+    /// tries once. Created owner-only by the first of them, never replaced, and empty.
+    public static let lockFile = "verifiers.lock"
 
     /// Reads both files, refusing anything it cannot trust.
     ///
@@ -230,9 +244,18 @@ public struct FileCredentialStore: ThrottlingCredentialStore {
         self.sealingKey = sealingKey
         self.dummyPassphrase = Self.dummy(like: records, schemes: schemes)
         self.now = now
+        self.directory = directory
+        self.schemes = schemes
         self.throttle = throttle
         self.audit = audit
         self.usage = usage
+    }
+
+    /// This store with its upgrade seams replaced, for a test that needs a write to fail or a lock wait to be short.
+    func with(upgradeSeams: VerifiersUpgrade.Seams) -> FileCredentialStore {
+        var copy = self
+        copy.upgradeSeams = upgradeSeams
+        return copy
     }
 
     // MARK: - Resolution
@@ -265,6 +288,127 @@ public struct FileCredentialStore: ThrottlingCredentialStore {
 
     /// ``resolveVerifying(_:)`` for a credential presented from a known source; see ``resolve(_:from:)``.
     public func resolveVerifying(_ credential: any Credential, from source: String?) async -> (Resolution, algorithm: String?) {
+        let (resolution, algorithm, _) = await resolveMatching(credential, from: source)
+        return (resolution, algorithm: algorithm)
+    }
+
+    /// Resolves a passphrase and, when it verified against a digest this store's schemes no longer write, reports that
+    /// or replaces the stored line, as `mode` asks. Any other credential is resolved as ``resolveVerifying(_:)`` resolves
+    /// it, with ``PassphraseUpgrade/notNeeded``.
+    ///
+    /// The resolution is settled first, by the same code ``resolveVerifying(_:)`` runs, and is returned whatever
+    /// happens next. Nothing more is done unless it is ``Resolution/verified(_:)``: a wrong passphrase, a revoked or
+    /// honeypot subject, an expired line and an attempt the throttle refused all end there, with no file opened and
+    /// nothing derived.
+    ///
+    /// With ``PassphraseUpgradeMode/rewrite(using:parameters:)`` the replacement is derived from the passphrase just
+    /// verified, under the scheme this store's ``PassphraseSchemes`` write, at the mode's cost or the scheme's default,
+    /// with the mode's salt. It replaces only a line byte-equal to the one verified against, under an exclusive lock on
+    /// ``lockFile``, by an atomic rename, after the result has been shown to load; every other byte of the file is kept.
+    /// A concurrent reader sees the old file or the new one. The lock is tried once and never waited for: if an
+    /// administrator or another sign-in holds it, the answer is ``PassphraseUpgrade/busy(_:)`` and a later sign-in upgrades.
+    ///
+    /// The audit is told of the sign-in once, as `verified`, and then, if the line was replaced, of the replacement
+    /// (``IdentityAudit/recordUpgrade(_:)``): the subject and the two scheme identifiers.
+    ///
+    /// **This store doesn't see its own write**: it read its files once. Until it is rebuilt it goes on verifying
+    /// against the old digest, which the same passphrase still matches, and answers ``PassphraseUpgrade/superseded(_:)``.
+    /// ``ReloadingCredentialStore`` rebuilds at once.
+    ///
+    /// **An upgrade restarts the subject's failed-attempt count, once.** The new digest has a fresh salt, and the throttle
+    /// counts under a key derived from the salt, so the count begins again under a new key and the old ledger entry is
+    /// orphaned. This happens only after a correct passphrase, which would have cleared the count anyway.
+    ///
+    /// **Every reader and every administration tool of these files must be on 0.16.0 or later before any process asks
+    /// for a rewrite**: a version before 0.15.0 refuses a verifiers file holding `pbkdf2-sha512-c1`, and one before 0.16.0
+    /// changes the files without the lock. See ``PassphraseUpgradeMode``.
+    ///
+    /// ```swift
+    /// func signIn(subjectID: String, typed: String, store: FileCredentialStore) async -> Subject? {
+    ///     var generator = SystemRandomNumberGenerator()
+    ///     let (resolution, _, upgrade) = await store.resolveVerifying(
+    ///         Passphrase(subjectID: subjectID, secret: typed), upgrading: .rewrite(using: &generator))
+    ///     if case .failed(let mark, let reason) = upgrade {
+    ///         print("\(mark.subjectID) stays on \(mark.from): \(reason)")
+    ///     }
+    ///     guard case .verified(let subject) = resolution else { return nil }
+    ///     return subject
+    /// }
+    /// ```
+    ///
+    /// - Parameters:
+    ///   - credential: What was presented.
+    ///   - mode: ``PassphraseUpgradeMode/report``, or a rewrite made for this one sign-in.
+    /// - Returns: The resolution and algorithm, as ``resolveVerifying(_:)`` gives them, and what was found or done.
+    public func resolveVerifying(
+        _ credential: any Credential, upgrading mode: PassphraseUpgradeMode
+    ) async -> (Resolution, algorithm: String?, upgrade: PassphraseUpgrade) {
+        let (resolution, algorithm, record) = await resolveMatching(credential, from: nil, recordingVerified: !mode.isFollowUp)
+        guard case .verified(let subject) = resolution, let passphrase = credential as? Passphrase,
+              case .passphrase(let verifier)? = record?.proof, verifier.needsUpgrade(to: schemes) else {
+            return (resolution, algorithm: algorithm, upgrade: .notNeeded)
+        }
+        let mark = PassphraseUpgrade.Mark(
+            subjectID: subject.id, from: verifier.scheme.identifier, to: schemes.writing.identifier)
+        guard mode.writes else { return (resolution, algorithm: algorithm, upgrade: .needed(mark)) }
+        return (resolution, algorithm: algorithm, upgrade: await upgrade(verifier, for: passphrase, mark: mark, mode: mode))
+    }
+
+    /// Replaces the stored line `verifier` was read from with one derived from `passphrase`, which has just matched it.
+    private func upgrade(
+        _ verifier: PassphraseVerifier, for passphrase: Passphrase, mark: PassphraseUpgrade.Mark, mode: PassphraseUpgradeMode
+    ) async -> PassphraseUpgrade {
+        let file = VerifiersUpgrade(directory: directory, seams: upgradeSeams)
+        let old = verifier.encoded
+        switch file.precheck(subjectID: passphrase.subjectID, old: old) {
+        case .failed(let failure): return .failed(mark, failure)
+        case .superseded: return .superseded(mark)
+        case .busy, .replaced, nil: break
+        }
+        let replacement: PassphraseVerifier
+        do throws(PassphraseUpgrade.Failure) {
+            replacement = try mode.replacement(for: passphrase, under: schemes)
+        } catch {
+            return .failed(mark, error)
+        }
+        let outcome = await file.replace(subjectID: passphrase.subjectID, old: old, new: replacement.encoded) { subjects, verifiers in
+            wouldLoad(subjects: subjects, verifiers: verifiers)
+        }
+        switch outcome {
+        case .replaced:
+            await audit?.recordUpgrade(PassphraseUpgradeEvent(subjectID: mark.subjectID, from: mark.from, to: mark.to, at: now()))
+            return .upgraded(mark)
+        case .superseded: return .superseded(mark)
+        case .busy: return .busy(mark)
+        case .failed(let failure): return .failed(mark, failure)
+        }
+    }
+
+    /// Whether a store with this one's options would start on these two files' text: the check every change to the
+    /// files passes before it is made.
+    private func wouldLoad(subjects: String, verifiers: String) -> Bool {
+        do {
+            _ = try FileCredentialStore(
+                subjects: subjects, verifiers: verifiers, directory: directory, now: now, throttle: throttle,
+                sealingKey: sealingKey, schemes: schemes)
+            return true
+        } catch {
+            // A `Failure` names a path or a line number, never a verifier or a passphrase.
+            #if canImport(os)
+            Logger(subsystem: "org.roseclub.swiftidentity", category: "upgrade")
+                .error("passphrase upgrade not written, the files would not load: \(String(describing: error), privacy: .public)")
+            #endif
+            return false
+        }
+    }
+
+    /// ``resolveVerifying(_:from:)``, and the record that was matched when the credential verified.
+    ///
+    /// `recordingVerified` is false only for a second presentation within one sign-in (``PassphraseUpgradeMode/isFollowUp``),
+    /// whose first presentation was already recorded as verified: every refusal is still recorded.
+    private func resolveMatching(
+        _ credential: any Credential, from source: String?, recordingVerified: Bool = true
+    ) async -> (Resolution, algorithm: String?, record: Record?) {
         let lookup: Lookup
         switch credential {
         case let passphrase as Passphrase:
@@ -282,9 +426,11 @@ public struct FileCredentialStore: ThrottlingCredentialStore {
             // Named, because this is the one refusal that happens without checking the
             // secret, so the subject comes from the attempt rather than from a match, and a
             // service watching for a guessing run needs to know who is being guessed at.
-            return (await report(.throttled, subjectID, credential), algorithm: nil)
+            return (await report(.throttled, subjectID, credential), algorithm: nil, record: nil)
         case .matched(let record):
-            return await settle(record, credential, source: source)
+            let (resolution, algorithm) = await settle(record, credential, source: source, recordingVerified: recordingVerified)
+            guard case .verified = resolution else { return (resolution, algorithm: algorithm, record: nil) }
+            return (resolution, algorithm: algorithm, record: record)
         }
     }
 
@@ -344,7 +490,9 @@ public struct FileCredentialStore: ThrottlingCredentialStore {
     }
 
     /// Status and expiry, for whatever was matched.
-    private func settle(_ matched: Record?, _ credential: any Credential, source: String?) async -> (Resolution, algorithm: String?) {
+    private func settle(
+        _ matched: Record?, _ credential: any Credential, source: String?, recordingVerified: Bool = true
+    ) async -> (Resolution, algorithm: String?) {
         guard let record = matched, let subject = subjects[record.subjectID] else {
             // No subject id: nobody was identified, and inventing one here would be the store
             // guessing at what the caller meant.
@@ -372,6 +520,7 @@ public struct FileCredentialStore: ThrottlingCredentialStore {
         if record.kind == BearerKey.kind, case .digest(let digest) = record.proof {
             await usage?.recordUse(of: digest.map(Hex.byte).joined(), from: source)
         }
+        guard recordingVerified else { return (.verified(subject), algorithm: algorithm) }
         return (await report(.verified, subject.id, credential, verified: subject, algorithm: algorithm), algorithm: algorithm)
     }
 

@@ -14,7 +14,9 @@ machine randomness and isn't throttled, because throttling it would defend nothi
 way to deny service. Passphrases cost hundreds of thousands of PBKDF2 rounds each; both kinds are
 counted before they're checked, back off, and are disabled at 100 consecutive failures, persisted
 and shared across processes and hosts. A refusal costs the same work whether or not the claimed
-subject has a passphrase, so timing doesn't say who does.
+subject has a passphrase, so timing doesn't say who does. Upgrading a digest at sign-in, which a
+host opts into, adds work only to a sign-in that has already succeeded: a refusal costs what it
+cost before, whether or not the passphrase was right.
 
 ## Factors
 

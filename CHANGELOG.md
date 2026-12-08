@@ -7,6 +7,158 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-08
+
+A stored passphrase digest can now be brought up to the scheme the deployment writes when its
+owner signs in. **Opt-in, per call:** no existing sign-in call reports or writes anything it didn't
+before. Additive, with one change to what administration leaves on disk (under Changed); the minor
+version carries it because it is new public API.
+
+### Read this before turning it on
+- **Before any process asks for a rewrite, every reader and every administration tool of that
+  verifiers file MUST be on 0.16.0 or later.** Two separate hazards:
+  - *Readers.* An upgraded digest is under the scheme the deployment writes, `pbkdf2-sha512-c1`
+    by default. A version before 0.15.0 doesn't know that identifier and refuses the **whole
+    verifiers file** at startup, not only the upgraded line. Once a digest has been upgraded there
+    is no way back to such a version short of reissuing that passphrase. A reader on 0.15.0 can
+    read the result; the rule is still 0.16.0 for everything, so there is one version to check.
+  - *Administration tools.* A rewrite makes the signing-in process a second writer of the
+    verifiers file. From this version `IdentityDirectory` takes the lock the upgrade takes. A tool
+    built on 0.15.0 or earlier takes no lock, so its change and an upgrade can erase each other. An
+    upgrade re-checks the file just before it writes and gives way to a change made without the
+    lock, which narrows that overlap and does not close it.
+- **An upgrade restarts that subject's failed-attempt count, once.** The upgraded digest has a
+  fresh salt, and the throttle counts under a key derived from the salt. So the count begins again
+  under a new key and the old ledger entry is left behind, orphaned. This happens only after a
+  correct passphrase, which would have cleared the count anyway. A passphrase disabled at the
+  ceiling is refused before it is checked, so it can't be upgraded.
+
+### Added
+- **`CredentialStore.resolveVerifying(_:upgrading:)`**, a requirement with a default. It resolves
+  exactly as `resolveVerifying(_:)` does and returns a third value, a `PassphraseUpgrade`. The
+  default answers `.unsupported`, so a store written before this version compiles and behaves
+  unchanged.
+- **`PassphraseUpgradeMode`**: `.report` (say whether the digest verified against needs upgrading;
+  write nothing) or `.rewrite(using:parameters:)` (also replace it). A rewrite's salt is drawn from
+  the caller's generator, as everywhere else in this package, before the outcome is known. One mode
+  per sign-in. `replacement(for:under:)` derives the replacing verifier, for a store implementing
+  the requirement. `isFollowUp` marks the second presentation of a credential within one sign-in.
+- **`PassphraseUpgrade`**: `notNeeded`, `needed`, `upgraded`, `superseded`, `busy`, `failed` or
+  `unsupported`, with a `Mark` (subject ID, the stored scheme's identifier, the written scheme's
+  identifier) and, for `failed`, a `Failure`. All of it may be logged: there is no passphrase, salt
+  or digest in it, and a mode's descriptions don't print its salt.
+- **`FileCredentialStore` and `ReloadingCredentialStore` implement it.** With `.rewrite`, after a
+  verification that succeeded, the replacement is derived from the passphrase just presented under
+  the scheme the store's `PassphraseSchemes` write, at the mode's cost or the scheme's default,
+  with the mode's fresh salt. It replaces only a line byte-equal to the one verified against, under
+  an exclusive lock on `verifiers.lock` in the directory (`FileCredentialStore.lockFile`), by an
+  atomic rename, after the result has been shown to load. Every other byte of the file is kept.
+  **The lock is tried once and never waited for**: if an administrator or another sign-in holds
+  it, the sign-in succeeds and the answer is `.busy(mark)`, which is not a failure; a later sign-in
+  upgrades. The reloading store looks at the files at once after an upgrade, so the next sign-in is
+  verified against the new line. The plain file store reads its files once: until it is rebuilt it
+  answers `superseded` for an upgraded subject and writes nothing more.
+- **`IdentityAudit.recordUpgrade(_:)` and `PassphraseUpgradeEvent`**, a requirement with a default
+  that records nothing. A store tells its audit of a replacement once, after the sign-in's own
+  `verified` event: the subject ID, the two scheme identifiers and the time. It is not a new
+  `IdentityEvent.Outcome`, so no existing audit has a case to add. Nothing is recorded for an
+  upgrade that was only reported, found the store busy, or failed.
+- **`Authenticator.authenticate(_:upgrading:)`**, for sign-ins with several factors. It asks its
+  stores to report, and has a digest rewritten only after every credential verified and they agree
+  on the subject. The store verifies the passphrase a second time for that, so it never writes for
+  something it didn't itself just verify, and **the sign-in is still one `verified` event per
+  credential in the audit**, followed by the upgrade event.
+- **`PassphraseScheme.defaultParameters`**, a requirement with a default (the round policy's default
+  rounds, or nil): the cost a new digest gets when none is named. `Argon2idC1` answers OWASP's
+  minimum, `m=19456,t=2,p=1`, and `PepperedScheme` its base's.
+- **Conformance.** `ConformanceSuite` gains the capability `passphraseUpgrade`, the fixture
+  `Fixtures.PassphraseUpgrades` (made with the caller's generator) and four requirements. One
+  applies to every store: asking about an upgrade never changes who a credential resolves to. Three
+  apply to a store claiming the capability: an outdated digest is reported and reporting writes
+  nothing; a wrong passphrase upgrades nothing; an upgraded passphrase verifies under the scheme
+  written and is no longer reported. **The capability is not in `Capabilities.all`**, so a store
+  that passed before passes unchanged, with the three reported as not claimed. `Requirement` is a
+  public `CaseIterable` enum and has four more cases.
+
+### Changed
+- **`IdentityDirectory` takes the directory's lock for every change, and a directory now contains
+  `verifiers.lock` after the first administrative write.** Each of `create`, `add`, `adopt`,
+  `addKey`, `issuePassphrase`, `setStatus`, `revoke`, `revokeKey` and `removeKey` holds an exclusive
+  `flock` on that file from before the files are read until after they are replaced, making it
+  (owner-only, empty) if it is absent. A change waits up to ten seconds for the lock and is
+  otherwise refused with `files(.unreadable(_:))` naming the lock file, having written nothing.
+  Listing takes no lock. **What a caller can see:** one more file in the directory, which
+  `FileCredentialStore` and older readers ignore. Code or a test that asserts the directory's exact
+  contents needs `verifiers.lock` added; this package's own such test was updated for it.
+
+### What is guaranteed, and how each part is tested
+- **Only after a successful sign-in.** A wrong passphrase leaves the file byte for byte and stamp
+  for stamp as it was, takes no lock and derives nothing more. So does a right passphrase that is
+  refused anyway: a revoked or honeypot subject, an expired line, an attempt the throttle refused,
+  or, through `Authenticator`, a second factor that failed or named someone else.
+- **An upgrade that isn't written never refuses a sign-in.** A read-only directory, a verifiers
+  file marked read-only, files a service reads under its own rule (group-readable), a write that
+  fails, files that would not load: each is `verified` with `.failed(mark, reason)`. A held lock is
+  `verified` with `.busy(mark)`. In every case the old digest is still stored and still verifies.
+- **Concurrency.** Of several sign-ins for one subject at once, in one process or three, every one
+  succeeds, exactly one answers `upgraded`, and each of the others answers `busy` or `superseded`;
+  one current digest is left. A reader opening the files throughout never sees a torn file. A
+  passphrase reissued behind a store that hasn't reloaded is not overwritten. An upgrade stopped
+  between its read and its write keeps an administrator out, in a directory nothing had locked
+  before; an administrator holding the lock makes an upgrade `busy`; an administrator adding keys
+  while sign-ins upgrade loses nothing on either side.
+- **The audit, exactly.** A plain sign-in: `verified`. One that upgrades: `verified`, then the
+  upgrade event. One that finds the store busy, or whose upgrade fails, or that only reports:
+  `verified`. A wrong passphrase: `unknown`. The same through `Authenticator`, with one `verified`
+  per credential.
+- **The target is the host's policy.** Under a `PepperedScheme` the replacement is peppered with
+  that pepper, from an unpeppered digest or from an older base scheme under the same pepper. During
+  a rotation a digest under the retired pepper moves to the new one while both are listed; under a
+  pepper that is no longer listed the file fails closed at startup, as before. Under
+  `PassphrasePolicy.owasp` a PBKDF2 digest becomes Argon2id; under the standard schemes nothing
+  does; an Argon2id digest moves to PBKDF2 only for a deployment that lists Argon2id and writes
+  PBKDF2.
+- **Timing.** On a wrong passphrase the new call runs the code the old one runs, then one `guard`.
+  The tests count derivations with a scheme that counts: one for a wrong passphrase, one for a right
+  one that is current, two for the sign-in that upgrades. Measured once in a release build on one
+  arm64 machine, 25 runs each, a wrong passphrase took a median of 102 ms through `resolveVerifying(_:)`
+  and 104 ms through `resolveVerifying(_:upgrading:)` against a 0.14.0 digest, and 119 ms and 118 ms
+  against a current one; the sign-in that upgraded took 274 ms, once. (Measured before the lock
+  became try-once, which removes a wait and adds none.) What an upgrade does change for someone
+  timing *failed* attempts is the cost of the stored scheme, which says the subject has signed in
+  since, and nothing about the secret.
+
+### Limitations, stated
+- **Nothing upgrades unless a host asks.** Existing digests stay as they are until a host calls
+  `resolveVerifying(_:upgrading:)` with a rewriting mode at its sign-in.
+- **The plain `FileCredentialStore` doesn't see its own write.** It answers `superseded` for an
+  upgraded subject, at the cost of one unlocked file read per such sign-in, until it is rebuilt.
+  A service that upgrades should use `ReloadingCredentialStore`.
+- **A cost above the write floor is not marked.** `needsUpgrade(to:)` compares against the scheme's
+  write floor, so a deployment that writes more rounds than the default doesn't see its own older
+  digests reported.
+- **A passphrase the written scheme can't canonicalize** (a 0.6.x secret holding a control
+  character) signs in and is reported as `.failed(_, .notCanonicalizable)` every time. Its owner
+  needs a new passphrase.
+- **One mode carries one salt.** A set of credentials holding two passphrases that both need
+  upgrading would salt both replacements alike.
+
+### Editorial
+- Names of applications and packages that are not public dependencies of this one were replaced by
+  neutral descriptions ("a host application", "an OAuth server built on this package", "a passkey
+  package", "a Keychain wrapper") in this file's earlier entries, in three documentation comments
+  and in one article. No meaning changed, and no earlier release was altered.
+
+### Tests
+- 569 tests (69 new; one existing assertion changed, for `verifiers.lock`). The stored digests are
+  not the code under test's: a directory SwiftIdentity 0.14.0 wrote
+  (`Tests/SwiftIdentityTests/Fixtures/identity-0.14.0/`, from a scratch package pinned to
+  `exact: "0.14.0"`), and the 0.6.x form, round counts below today's write floors, peppered and
+  Argon2id lines from `Fixtures/upgrade-reference/generate.py` (Python's `hashlib` and `hmac`, and
+  `openssl kdf` for Argon2id). The same script computes the exact line each upgrade must write for
+  a fixed salt, so the expected file is known byte for byte before the code runs. Six stores
+  broken in one way each show that the new conformance requirements catch that way.
+
 ## [0.15.0] - 2026-12-08
 
 New passphrase digests are PBKDF2-HMAC-SHA512, and the round floor is now two: one for writing,
@@ -763,7 +915,8 @@ passphrase is safely stored, because no store yet accepts one.
 
 The proposal came before the code, which is why the code it produced is the shape it is.
 
-[Unreleased]: https://github.com/jpurnell/swift-identity/compare/0.15.0...HEAD
+[Unreleased]: https://github.com/jpurnell/swift-identity/compare/0.16.0...HEAD
+[0.16.0]: https://github.com/jpurnell/swift-identity/compare/0.15.0...0.16.0
 [0.15.0]: https://github.com/jpurnell/swift-identity/compare/0.14.0...0.15.0
 [0.14.0]: https://github.com/jpurnell/swift-identity/compare/0.13.2...0.14.0
 [0.13.2]: https://github.com/jpurnell/swift-identity/compare/0.13.1...0.13.2

@@ -163,7 +163,8 @@ struct KeyUsageTests {
         try await r.recorder.flush()
         #expect(Support.mode(of: r.path + "/keyusage") == 0o600)
         let names = try FileManager.default.contentsOfDirectory(atPath: r.path).sorted()
-        #expect(names == ["keyusage", "subjects", "verifiers"])
+        // `verifiers.lock` since 0.16.0: the directory's lock, made by the first administrative change.
+        #expect(names == ["keyusage", "subjects", "verifiers", "verifiers.lock"])
         let text = try Support.read(r.path + "/keyusage")
         #expect(!text.contains(r.key.key))
         #expect(!text.contains("<redacted>"))

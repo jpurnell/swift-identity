@@ -26,9 +26,14 @@ public protocol PassphraseScheme: Sendable {
     /// The round counts this scheme writes and reads at, when its cost field is a round count;
     /// nil when it isn't, as for Argon2id.
     var roundPolicy: RoundPolicy? { get }
+    /// The cost field a new digest gets when the caller names none, or nil if this scheme has no
+    /// default. What an upgrade at sign-in writes with (``PassphraseUpgradeMode``).
+    var defaultParameters: String? { get }
 }
 
 extension PassphraseScheme {
+    /// The round policy's default rounds, for a scheme that has one; otherwise none.
+    public var defaultParameters: String? { roundPolicy.map { "\($0.defaultRounds)" } }
     /// Never, unless a scheme says otherwise.
     public func isBelowCurrentCost(_ parameters: String) -> Bool { false }
     /// None, unless a scheme says otherwise: its ``isValid(parameters:)`` is then its only floor.

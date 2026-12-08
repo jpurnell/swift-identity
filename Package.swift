@@ -94,7 +94,8 @@ let package = Package(
             ],
             // Read by path from the test sources' own directory, not bundled: they're the
             // reference the tests are checked against, and a bundle copy could go stale.
-            exclude: ["Requirements", "Vectors"],
+            // `Fixtures` holds stored identity files other versions and other implementations wrote.
+            exclude: ["Requirements", "Vectors", "Fixtures"],
             swiftSettings: [
                 .enableUpcomingFeature("ApproachableConcurrency"),
             ],

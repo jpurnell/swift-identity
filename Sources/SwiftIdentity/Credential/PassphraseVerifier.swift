@@ -210,8 +210,9 @@ public struct PassphraseVerifier: Sendable, Equatable {
     }
 
     /// Whether this digest should be re-derived: it's under a scheme other than the one
-    /// `schemes` writes, or below that scheme's current cost. A writable store re-derives after
-    /// the next successful match; a read-only one reports it.
+    /// `schemes` writes, or below that scheme's current cost. Nothing acts on this unless a host
+    /// asks: ``CredentialStore/resolveVerifying(_:upgrading:)`` reports it, or re-derives after a
+    /// successful match, according to the ``PassphraseUpgradeMode`` it is given.
     ///
     /// - Parameter schemes: The deployment's schemes.
     /// - Returns: Whether to re-derive.
@@ -246,7 +247,7 @@ public struct PassphraseVerifier: Sendable, Equatable {
     }
 
     /// 128 bits of salt from the caller's generator.
-    private static func salt<Generator: RandomNumberGenerator>(using generator: inout Generator) -> [UInt8] {
+    static func salt<Generator: RandomNumberGenerator>(using generator: inout Generator) -> [UInt8] {
         (0..<16).map { _ in UInt8.random(in: .min ... .max, using: &generator) }
     }
 }

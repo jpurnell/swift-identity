@@ -9,6 +9,51 @@ import Foundation
 public protocol IdentityAudit: Sendable {
     /// Records one verification attempt.
     func record(_ event: IdentityEvent) async
+
+    /// Records that a stored passphrase digest was replaced after its owner signed in
+    /// (``PassphraseUpgradeMode``). A requirement with a default that records nothing, so an
+    /// audit written before upgrades existed keeps compiling and sees what it saw.
+    ///
+    /// Told once per replacement, after the write succeeded, and after the sign-in's own
+    /// `verified` event. Not told when an upgrade was only reported, found the store busy, or
+    /// failed: those are in the sign-in's return value.
+    func recordUpgrade(_ event: PassphraseUpgradeEvent) async
+}
+
+extension IdentityAudit {
+    /// Records nothing.
+    public func recordUpgrade(_ event: PassphraseUpgradeEvent) async {}
+}
+
+/// A stored passphrase digest was replaced: whose, from which scheme, to which. Identifiers only.
+///
+/// Its own type and not a new ``IdentityEvent/Outcome``: that set describes verification attempts,
+/// it is closed, and consumers classify every case of it, so a case added here would change what
+/// every existing audit has to handle.
+///
+/// ```swift
+/// let event = PassphraseUpgradeEvent(
+///     subjectID: "ada", from: "pbkdf2-sha256-c1", to: "pbkdf2-sha512-c1", at: Date(timeIntervalSince1970: 0))
+/// print(event.subjectID, event.from, event.to)
+/// // ada pbkdf2-sha256-c1 pbkdf2-sha512-c1
+/// ```
+public struct PassphraseUpgradeEvent: Sendable, Equatable {
+    /// The subject whose digest was replaced.
+    public let subjectID: String
+    /// The identifier of the scheme the replaced digest was under.
+    public let from: String
+    /// The identifier of the scheme the new digest is under.
+    public let to: String
+    /// When, from the store's clock.
+    public let at: Date
+
+    /// Creates an upgrade event.
+    public init(subjectID: String, from: String, to: String, at: Date) {
+        self.subjectID = subjectID
+        self.from = from
+        self.to = to
+        self.at = at
+    }
 }
 
 /// One verification attempt, described without ever naming the secret.

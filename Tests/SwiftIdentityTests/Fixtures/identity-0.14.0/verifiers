@@ -1,0 +1,4 @@
+# subject kind sha256-of-key expiry-or-dash (digests only; the keys are not stored)
+ada passphrase pbkdf2-sha256-c1$600000$iWX93VGdzYBldbbbmW630Q$Cac3ZYFJVjooh2LAWyzdANjBvo-5EdLzN2jiw0Q5f90 -
+lin passphrase pbkdf2-sha256-c1$600000$gTn74zDPlCAhXq4TTRWmcQ$SGYNMJgS3Xi6XA--qwdcmzdnhUa4w8OA_ZtkBmgTqoM -
+grace bearer 61ef9c0487240d320dc1cca262a719352e0a4e4b031dd765ada2ee2b8a5f5d5a - created=2026-12-08T00:00:00Z

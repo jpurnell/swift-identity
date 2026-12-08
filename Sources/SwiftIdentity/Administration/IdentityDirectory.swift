@@ -103,12 +103,20 @@ public struct IssuedPassphrase: Sendable, CustomStringConvertible, CustomDebugSt
 /// reader therefore cannot disagree about the format, and a change that would leave a store that refuses to start is refused
 /// instead. Files that already do not load are never written over.
 ///
+/// **Every change holds the directory's lock**, an exclusive `flock` on ``FileCredentialStore/lockFile`` inside it, from before
+/// the files are read until after they are replaced, so two administrators, or an administrator and a sign-in that is upgrading a
+/// passphrase digest (``PassphraseUpgradeMode``), can't erase each other's change. The file is made by the first change, so a
+/// directory holds `verifiers.lock` beside `subjects` and `verifiers` from then on. A change waits up to ten seconds for the lock
+/// and is then refused with `files(.unreadable(_:))` naming the lock file, having written nothing. Listing takes no lock.
+///
 /// **Keys are returned once.** ``create(first:using:)``, ``add(_:using:)`` and ``addKey(for:expires:details:using:)`` hand back a ``MintedKey``; only its
 /// digest is stored, and a listing shows the first eight characters of one.
 public struct IdentityDirectory: Sendable {
     private let path: String
     private let minter: BearerKeyMinter
     private let now: @Sendable () -> Date
+    /// How long a change waits for the directory's lock before it is refused.
+    private let lockTimeout: Duration
 
     private static let subjectsHeader = "# subject kind status attributes (written by IdentityDirectory)\n"
     private static let verifiersHeader = "# subject kind sha256-of-key expiry-or-dash (digests only; the keys are not stored)\n"
@@ -118,9 +126,15 @@ public struct IdentityDirectory: Sendable {
     ///   - minter: Makes the keys; a prefix can be set on it.
     ///   - now: The clock that stamps a key's creation and revocation; a test moves it.
     public init(path: String, minter: BearerKeyMinter = BearerKeyMinter(), now: @escaping @Sendable () -> Date = { Date() }) {
+        self.init(path: path, minter: minter, now: now, lockTimeout: .seconds(10))
+    }
+
+    /// The same, with the wait for the directory's lock chosen, for a test that holds it.
+    init(path: String, minter: BearerKeyMinter, now: @escaping @Sendable () -> Date, lockTimeout: Duration) {
         self.path = path
         self.minter = minter
         self.now = now
+        self.lockTimeout = lockTimeout
     }
 
     // MARK: Changes
@@ -136,6 +150,8 @@ public struct IdentityDirectory: Sendable {
         try Self.validate(first)
         let attributes = try first.keyDetails.attributes(createdAt: now(), secrets: [])
         try prepareForFirstSubject()
+        let held = try takeLock()
+        defer { held?.release() }
         let minted = minter.mint(using: &generator)
         let state = State(
             subjects: Self.subjectsHeader + Self.subjectLine(first),
@@ -159,6 +175,8 @@ public struct IdentityDirectory: Sendable {
         guard BearerKeyMinter.isAdoptable(key) else { throw .invalidKey }
         let attributes = try spec.keyDetails.attributes(createdAt: now(), secrets: [key])
         let adopted = MintedKey(key: key, digest: BearerKeyMinter.digest(of: key))
+        let held = try takeLock()
+        defer { held?.release() }
         let isFirst = SecureIdentityFiles.stamp(of: path + "/" + FileCredentialStore.subjectsFile) == nil
             && SecureIdentityFiles.stamp(of: path + "/" + FileCredentialStore.verifiersFile) == nil
         if isFirst {
@@ -185,6 +203,8 @@ public struct IdentityDirectory: Sendable {
     ) throws(AdministrationFailure) -> MintedKey {
         try Self.validate(spec)
         let attributes = try spec.keyDetails.attributes(createdAt: now(), secrets: [])
+        let held = try takeLock()
+        defer { held?.release() }
         var state = try load()
         guard !state.subjectLines.contains(where: { $0.id == spec.id }) else { throw .alreadyExists(spec.id) }
         let minted = minter.mint(using: &generator)
@@ -207,6 +227,8 @@ public struct IdentityDirectory: Sendable {
         for subject: String, expires: Date?, details: KeyDetails = KeyDetails(), using generator: inout Generator
     ) throws(AdministrationFailure) -> MintedKey {
         let attributes = try details.attributes(createdAt: now(), secrets: [])
+        let held = try takeLock()
+        defer { held?.release() }
         var state = try load()
         guard state.subjectLines.contains(where: { $0.id == subject }) else { throw .notFound(subject) }
         let minted = minter.mint(using: &generator)
@@ -247,6 +269,8 @@ public struct IdentityDirectory: Sendable {
             throw .invalidKey
         }
         let line = "\(spec.id) \(Passphrase.kind) \(verifier.encoded) -\n"
+        let held = try takeLock()
+        defer { held?.release() }
         let isFirst = SecureIdentityFiles.stamp(of: path + "/" + FileCredentialStore.subjectsFile) == nil
             && SecureIdentityFiles.stamp(of: path + "/" + FileCredentialStore.verifiersFile) == nil
         if isFirst {
@@ -281,6 +305,8 @@ public struct IdentityDirectory: Sendable {
     ///   - subject: The id of the subject.
     /// - Throws: ``AdministrationFailure/notFound(_:)`` or a refusal of the files.
     public func setStatus(_ status: Subject.Status, of subject: String) throws(AdministrationFailure) {
+        let held = try takeLock()
+        defer { held?.release() }
         var state = try load()
         guard state.subjectLines.contains(where: { $0.id == subject }) else { throw .notFound(subject) }
         var lines: [String] = []
@@ -316,12 +342,15 @@ public struct IdentityDirectory: Sendable {
     public func revokeKey(digestPrefix: String, by revoker: KeyActor? = nil) throws(AdministrationFailure) {
         if let revoker, !KeyDetails.isValid(revoker) { throw .invalidMetadata("revokedBy") }
         guard digestPrefix.count >= 8 else { throw .prefixTooShort }
+        let held = try takeLock()
+        defer { held?.release() }
         var state = try load()
         let target = try Self.target(of: digestPrefix, in: state)
         // Marks are a bearer key's metadata. A passphrase or one-time-code line, which a prefix can also name, has none, so it is removed
         // as it always was: leaving it unmarked and listed would leave it verifying.
         guard target.kind == BearerKey.kind else {
-            try removeKey(digestPrefix: digestPrefix)
+            // The lock is already held, and it is not reentrant.
+            try removeKeyLocked(digestPrefix: digestPrefix)
             return
         }
         guard target.attributes.status == .active else { return }
@@ -357,6 +386,14 @@ public struct IdentityDirectory: Sendable {
     /// - Parameter digestPrefix: The first eight or more hexadecimal characters of the key's digest, as a listing shows them.
     /// - Throws: ``AdministrationFailure/prefixTooShort``, ``AdministrationFailure/keyNotFound``, ``AdministrationFailure/ambiguousPrefix``, or a refusal of the files.
     public func removeKey(digestPrefix: String) throws(AdministrationFailure) {
+        guard digestPrefix.count >= 8 else { throw .prefixTooShort }
+        let held = try takeLock()
+        defer { held?.release() }
+        try removeKeyLocked(digestPrefix: digestPrefix)
+    }
+
+    /// ``removeKey(digestPrefix:)``, for a caller that already holds the directory's lock.
+    private func removeKeyLocked(digestPrefix: String) throws(AdministrationFailure) {
         guard digestPrefix.count >= 8 else { throw .prefixTooShort }
         var state = try load()
         let target = try Self.target(of: digestPrefix, in: state)
@@ -428,6 +465,23 @@ public struct IdentityDirectory: Sendable {
             rotatedFrom: line.attributes.rotatedFrom, status: line.attributes.status, revokedAt: line.attributes.revokedAt,
             revokedBy: line.attributes.revokedBy, expiresAt: expiry.flatMap { formatter.date(from: $0) },
             lastUsedAt: usage?.lastUsedAt, lastUsedFrom: usage?.lastFrom, useCount: usage?.count ?? 0)
+    }
+
+    /// Takes the directory's lock for the length of a change, waiting up to the timeout, or nil when there is no directory
+    /// yet to hold one. The same lock an upgrade at sign-in takes (``FileCredentialStore/lockFile``): without it, a change
+    /// made between an upgrade's read and its write would be erased by that write. Taken always, and the lock file made
+    /// if it is absent, so that the first upgrade ever to run in a directory is excluded like any other.
+    private func takeLock() throws(AdministrationFailure) -> SecureIdentityFiles.HeldLock? {
+        let lockPath = path + "/" + FileCredentialStore.lockFile
+        guard SecureIdentityFiles.stamp(of: path) != nil else { return nil }
+        do throws(SecureIdentityFiles.LockFailure) {
+            return try SecureIdentityFiles.lock(lockPath, timeout: lockTimeout)
+        } catch {
+            switch error {
+            case .unavailable: throw .files(.unreadable(lockPath))
+            case .refused(let failure): throw .files(failure)
+            }
+        }
     }
 
     /// Makes the directory if it is absent, or accepts an existing one that holds no identity files yet.

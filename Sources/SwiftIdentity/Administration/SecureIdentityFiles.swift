@@ -1,5 +1,10 @@
 import Foundation
 import SwiftSecureFileStore
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 /// The file-system rules for identity files: owner-only, owned by the user running the service, never reached through a
 /// symbolic link, and written so that a reader sees the old file or the new one and never half of either.
@@ -53,7 +58,8 @@ public enum SecureIdentityFiles {
 
         /// `SecureFileStore` only ever throws `FileStoreError`; this is the one place that maps it onto this type's own,
         /// pre-existing `Failure` cases, so every caller that already matches on `Failure` by name keeps working unchanged.
-        /// `.lockUnavailable` and `.tooLarge` never reach here — this type neither locks nor caps a read size — and
+        /// `.tooLarge` never reaches here (this type caps no read size), `.lockUnavailable` reaches here only for callers
+        /// that don't tell a held lock from any other refusal (the ones that do use `LockFailure`, below), and
         /// `.writeFailed` folds into `.unreadable`, the case `replace`'s own write/rename failures already used.
         fileprivate init(_ error: FileStoreError) {
             switch error {
@@ -101,5 +107,67 @@ public enum SecureIdentityFiles {
     /// - Throws: ``Failure``.
     public static func replace(_ path: String, with text: String) throws(Failure) {
         do throws(FileStoreError) { try SecureFileStore.replace(path, with: Data(text.utf8)) } catch { throw Failure(error) }
+    }
+
+    // MARK: - For the writers in this package
+
+    /// Why a lock wasn't taken.
+    enum LockFailure: Error, Equatable, Sendable {
+        /// Another writer held it for the whole wait, or the lock file couldn't be opened.
+        case unavailable(String)
+        /// The lock file itself was refused: owned by someone else, or not a safe path.
+        case refused(Failure)
+
+        fileprivate init(_ error: FileStoreError) {
+            switch error {
+            case .lockUnavailable(let path): self = .unavailable(path)
+            default: self = .refused(Failure(error))
+            }
+        }
+    }
+
+    /// An exclusive cross-process lock, held until ``release()`` or until this value is dropped.
+    final class HeldLock {
+        private let lock: FileStoreLock
+
+        fileprivate init(_ lock: FileStoreLock) { self.lock = lock }
+
+        /// Releases the lock. Safe to call more than once.
+        func release() { lock.release() }
+    }
+
+    /// Waits up to `timeout` for the exclusive lock at `path`, blocking the calling thread.
+    /// - Throws: ``LockFailure``.
+    static func lock(_ path: String, timeout: Duration) throws(LockFailure) -> HeldLock {
+        do throws(FileStoreError) { return HeldLock(try FileStoreLock(path: path, timeout: timeout)) } catch { throw LockFailure(error) }
+    }
+
+    /// Runs `body` holding the exclusive lock at `path`, waiting up to `timeout` for it without blocking a thread.
+    /// - Throws: ``LockFailure``, if the lock wasn't taken; `body` did not run.
+    static func locked<T: Sendable>(_ path: String, timeout: Duration, _ body: () -> T) async throws(LockFailure) -> T {
+        let lock: FileStoreLockAsync
+        do throws(FileStoreError) { lock = try await FileStoreLockAsync(path: path, timeout: timeout) } catch { throw LockFailure(error) }
+        let result = body()
+        await lock.release()
+        return result
+    }
+
+    /// Reads a file as one operation with its checks: owner-only, owned by this user, not a link, and UTF-8.
+    /// - Throws: ``Failure``.
+    static func read(_ path: String) throws(Failure) -> String {
+        let data: Data
+        do throws(FileStoreError) { data = try SecureFileStore.read(path) } catch { throw Failure(error) }
+        guard let text = String(data: data, encoding: .utf8) else { throw .unreadable(path) }
+        return text
+    }
+
+    /// Whether this process may replace `file` inside `directory`: it can create files in the directory, and the file's
+    /// owner has not marked the file itself read-only. A rename would replace a read-only file all the same, which is
+    /// why the mark is honoured here and not left to the file system.
+    static func isWritable(file: String, inDirectory directory: String) -> Bool {
+        guard access(directory, W_OK) == 0 else { return false }
+        var info = stat()
+        guard lstat(file, &info) == 0 else { return false }
+        return Int(info.st_mode) & 0o200 != 0
     }
 }

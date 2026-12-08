@@ -89,6 +89,8 @@ from the factor classes that did — never from what a caller claims. Passphrase
 - ``Argon2id``
 - ``Pepper``
 - ``PepperedScheme``
+- ``PassphraseUpgradeMode``
+- ``PassphraseUpgrade``
 
 ### Choosing a passphrase
 
@@ -136,6 +138,7 @@ from the factor classes that did — never from what a caller claims. Passphrase
 
 - ``IdentityAudit``
 - ``IdentityEvent``
+- ``PassphraseUpgradeEvent``
 
 ### Primitives
 

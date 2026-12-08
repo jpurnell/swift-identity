@@ -59,7 +59,9 @@ public struct Pepper: @unchecked Sendable {
 /// The identifier is the base's with `+p<fingerprint>`, so a digest says which pepper it needs.
 /// Adding a pepper or rotating one is then a new identifier, which
 /// ``PassphraseVerifier/needsUpgrade(to:)`` already reports; during a rotation, list both
-/// peppered schemes in ``PassphraseSchemes`` and write the new one.
+/// peppered schemes in ``PassphraseSchemes`` and write the new one. An upgrade at sign-in
+/// (``PassphraseUpgradeMode``) then moves each digest to the pepper being written, and a digest
+/// under a pepper that is no longer listed fails closed, as any unknown scheme does.
 public struct PepperedScheme: PassphraseScheme {
     private let base: any PassphraseScheme
     private let pepper: Pepper
@@ -94,4 +96,7 @@ public struct PepperedScheme: PassphraseScheme {
 
     /// The base's: a pepper changes what is stored, never how cheaply it may be written.
     public var roundPolicy: RoundPolicy? { base.roundPolicy }
+
+    /// The base's.
+    public var defaultParameters: String? { base.defaultParameters }
 }
