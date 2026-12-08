@@ -28,16 +28,18 @@ import _CryptoExtras
 /// ## Schemes
 ///
 /// The stored form's first field names a ``PassphraseScheme``. New digests are
-/// `pbkdf2-sha256-c1`: the secret is canonicalized first (``PassphraseCanonicalization/c1``), so
-/// the same passphrase matches however a device encoded it. Digests 0.6.x wrote, `pbkdf2-sha256`,
-/// keep verifying against the raw secret and are never written again; ``needsUpgrade(to:)`` says
-/// which ones to re-derive. A scheme the deployment's ``PassphraseSchemes`` doesn't accept fails
-/// closed: the stored value doesn't decode.
+/// `pbkdf2-sha512-c1`: the secret is canonicalized first (``PassphraseCanonicalization/c1``), so
+/// the same passphrase matches however a device encoded it, and the hash is SHA-512. Digests
+/// 0.7.0 to 0.14.0 wrote, `pbkdf2-sha256-c1`, and digests 0.6.x wrote, `pbkdf2-sha256` (over the
+/// raw secret), keep verifying and are never written again by the standard schemes;
+/// ``needsUpgrade(to:)`` says which ones to re-derive. A scheme the deployment's
+/// ``PassphraseSchemes`` doesn't accept fails closed: the stored value doesn't decode.
 public struct PassphraseVerifier: Sendable, Equatable {
 
     /// Why a verifier could not be made.
     public enum Failure: Error, Equatable {
-        /// Fewer rounds than the floor swift-crypto enforces.
+        /// Fewer rounds than the scheme being written will write with: its
+        /// ``RoundPolicy/writeFloor``, which `floor` carries.
         case roundsBelowFloor(requested: Int, floor: Int)
         /// The key derivation itself failed.
         case derivationFailed
@@ -51,15 +53,26 @@ public struct PassphraseVerifier: Sendable, Equatable {
     /// The legacy 0.6.x scheme's identifier, which this type still reads.
     public static let algorithm = "pbkdf2-sha256"
 
-    /// The fewest rounds swift-crypto will derive with.
-    public static let roundFloor = 210_000
-
-    /// Rounds used for a new verifier.
+    /// The fewest rounds a stored PBKDF2 digest may name and still decode: 210,000, which is
+    /// also the fewest swift-crypto will derive with.
     ///
-    /// 600,000, which is OWASP's guidance for PBKDF2-HMAC-SHA256 as of their 2023 revision.
+    /// **A floor for reading, not for writing.** A new digest needs at least
+    /// ``writeRoundFloor``; this one stays where it is so that every digest already stored keeps
+    /// verifying. See ``RoundPolicy``.
+    public static let roundFloor = RoundPolicy.pbkdf2SHA256.decodeFloor
+
+    /// The fewest rounds a new verifier is written with, under the scheme
+    /// ``PassphraseSchemes/standard`` writes: 220,000, OWASP's figure for PBKDF2-HMAC-SHA512. Asking for
+    /// fewer throws ``Failure/roundsBelowFloor(requested:floor:)``. Another scheme's own floor is
+    /// its ``PassphraseScheme/roundPolicy``'s.
+    public static let writeRoundFloor = RoundPolicy.pbkdf2SHA512.writeFloor
+
+    /// Rounds used for a new verifier under the scheme ``PassphraseSchemes/standard`` writes:
+    /// 300,000 of PBKDF2-HMAC-SHA512 (``RoundPolicy/pbkdf2SHA512`` says why that figure).
+    ///
     /// Stored per verifier rather than assumed, so raising this number ages existing
     /// passphrases into a rotation rather than into a parse failure.
-    public static let defaultRounds = 600_000
+    public static let defaultRounds = RoundPolicy.pbkdf2SHA512.defaultRounds
 
     /// The scheme this verifier was derived under.
     public let scheme: any PassphraseScheme
@@ -91,18 +104,18 @@ public struct PassphraseVerifier: Sendable, Equatable {
     /// - Parameters:
     ///   - passphrase: The passphrase and the subject claiming it.
     ///   - generator: The source the salt is drawn from.
-    ///   - rounds: Iteration count. Defaults to ``defaultRounds``.
+    ///   - rounds: Iteration count, at least the scheme's ``RoundPolicy/writeFloor``. Defaults to
+    ///     the scheme's ``RoundPolicy/defaultRounds``.
     ///   - scheme: A PBKDF2 scheme. Defaults to the one ``PassphraseSchemes/standard`` writes.
-    /// - Throws: ``Failure``.
+    /// - Throws: ``Failure``. ``Failure/roundsBelowFloor(requested:floor:)`` for a count below
+    ///   the write floor, even one a stored digest could still name.
     public init<Generator: RandomNumberGenerator>(
         for passphrase: Passphrase,
         using generator: inout Generator,
-        rounds: Int = PassphraseVerifier.defaultRounds,
+        rounds: Int? = nil,
         scheme: any PassphraseScheme = PassphraseSchemes.standard.writing
     ) throws {
-        guard rounds >= Self.roundFloor else {
-            throw Failure.roundsBelowFloor(requested: rounds, floor: Self.roundFloor)
-        }
+        guard let rounds = rounds ?? scheme.roundPolicy?.defaultRounds else { throw Failure.invalidParameters }
         let salt = Self.salt(using: &generator)
         try self.init(for: passphrase, scheme: scheme, parameters: "\(rounds)", salt: salt)
     }
@@ -112,7 +125,8 @@ public struct PassphraseVerifier: Sendable, Equatable {
     /// - Parameters:
     ///   - passphrase: The passphrase and the subject claiming it.
     ///   - generator: The source the salt is drawn from.
-    ///   - parameters: The cost field, in the writing scheme's own format.
+    ///   - parameters: The cost field, in the writing scheme's own format. A round count below
+    ///     the scheme's ``RoundPolicy/writeFloor`` is refused.
     ///   - schemes: The deployment's schemes.
     /// - Throws: ``Failure``.
     public init<Generator: RandomNumberGenerator>(
@@ -127,8 +141,13 @@ public struct PassphraseVerifier: Sendable, Equatable {
 
     /// Derives a verifier against a salt you supply.
     ///
-    /// Used by the public initializers, and by tests that need a fixed salt.
+    /// Used by the public initializers, and by tests that need a fixed salt. Every new digest
+    /// passes through here, so this is where the write floor is held: what decodes is wider than
+    /// what is written.
     init(for passphrase: Passphrase, scheme: any PassphraseScheme, parameters: String, salt: [UInt8]) throws {
+        if let policy = scheme.roundPolicy, let rounds = Int(parameters), rounds < policy.writeFloor {
+            throw Failure.roundsBelowFloor(requested: rounds, floor: policy.writeFloor)
+        }
         guard scheme.isValid(parameters: parameters) else { throw Failure.invalidParameters }
         let material: [UInt8]
         switch Self.material(passphrase, scheme: scheme) {

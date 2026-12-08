@@ -257,7 +257,7 @@ public struct FileCredentialStore: ThrottlingCredentialStore {
     }
 
     /// Resolves a credential and names what it was verified with: the passphrase scheme
-    /// (`pbkdf2-sha256-c1`), the one-time-code parameters (`totp-sha1-6-30`), or `sha256` for
+    /// (`pbkdf2-sha512-c1`), the one-time-code parameters (`totp-sha1-6-30`), or `sha256` for
     /// a fast-hashed kind. From the stored record, never from the credential. Nil on a refusal.
     public func resolveVerifying(_ credential: any Credential) async -> (Resolution, algorithm: String?) {
         await resolveVerifying(credential, from: nil)

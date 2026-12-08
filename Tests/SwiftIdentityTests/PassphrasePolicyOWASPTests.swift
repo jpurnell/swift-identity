@@ -19,11 +19,12 @@ struct PassphrasePolicyOWASPTests {
         #expect(policy.schemes.writing.isValid(parameters: policy.parameters))
     }
 
-    @Test("it accepts the legacy scheme, pbkdf2-sha256-c1 and argon2id-c1, so existing digests verify")
+    @Test("it accepts the legacy scheme, both PBKDF2 c1 schemes and argon2id-c1, so existing digests verify")
     func accepts() {
         let schemes = PassphrasePolicy.owasp.schemes
         #expect(schemes.accepts("pbkdf2-sha256"))
         #expect(schemes.accepts("pbkdf2-sha256-c1"))
+        #expect(schemes.accepts("pbkdf2-sha512-c1"))
         #expect(schemes.accepts("argon2id-c1"))
     }
 
@@ -85,11 +86,11 @@ struct PassphrasePolicyOWASPTests {
     @Test("the NIST and FIPS profiles, and the standard schemes, still write PBKDF2 and refuse Argon2id")
     func othersUnchanged() {
         for policy in [PassphrasePolicy.nist80063B4, .fips] {
-            #expect(policy.schemes.writing.identifier == "pbkdf2-sha256-c1")
+            #expect(policy.schemes.writing.identifier == "pbkdf2-sha512-c1")
             #expect(policy.parameters == "\(PassphraseVerifier.defaultRounds)")
             #expect(!policy.schemes.accepts("argon2id-c1"))
         }
-        #expect(PassphraseSchemes.standard.writing.identifier == "pbkdf2-sha256-c1")
+        #expect(PassphraseSchemes.standard.writing.identifier == "pbkdf2-sha512-c1")
         #expect(!PassphraseSchemes.standard.accepts("argon2id-c1"))
     }
 }

@@ -51,19 +51,26 @@ public struct PassphrasePolicy: Sendable {
         case pciRequiresLettersAndDigits
     }
 
-    /// NIST SP 800-63B-4, as a sole factor, PBKDF2-HMAC-SHA256 at 600,000 rounds. The default.
+    /// NIST SP 800-63B-4, as a sole factor, PBKDF2-HMAC-SHA512 at 300,000 rounds. The default.
+    ///
+    /// It doesn't enable the keyed-hash (pepper) step that §3.1.1.2 lists as a SHOULD: to turn it
+    /// on, set ``schemes`` to a ``PassphraseSchemes`` that writes
+    /// `PepperedScheme(PBKDF2SHA512C1(), pepper: pepper)` and still accepts the unpeppered schemes.
     public static let nist80063B4 = PassphrasePolicy(
         factorRole: .sole, maximumLength: 256, maximumInputBytes: 1_024,
         blocklists: [BundledCommonPasswords(), ContextWords()],
         schemes: .standard, parameters: "\(PassphraseVerifier.defaultRounds)"
     )
 
-    /// The same rules, with only FIPS-approved algorithms. PBKDF2 is approved; this profile
-    /// never selects anything else. Approved algorithms aren't a validated module: see the DocC.
+    /// The same rules, with only FIPS-approved algorithms. PBKDF2 over SHA-512 or SHA-256 is
+    /// approved; this profile never selects anything else, and writes the SHA-512 form. Approved
+    /// algorithms aren't a validated module: see the DocC.
     public static let fips = PassphrasePolicy(
         factorRole: .sole, maximumLength: 256, maximumInputBytes: 1_024,
         blocklists: [BundledCommonPasswords(), ContextWords()],
-        schemes: PassphraseSchemes([PBKDF2SHA256Legacy(), PBKDF2SHA256C1()], writing: PBKDF2SHA256C1()),
+        schemes: PassphraseSchemes(
+            [PBKDF2SHA256Legacy(), PBKDF2SHA256C1(), PBKDF2SHA512C1()], writing: PBKDF2SHA512C1()
+        ),
         parameters: "\(PassphraseVerifier.defaultRounds)"
     )
 

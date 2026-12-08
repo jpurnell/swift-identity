@@ -40,7 +40,7 @@ struct IdentityAuditTests {
         var generator = SplitMix64(seed: 0x5EED)
         let verifier = try PassphraseVerifier(
             for: Passphrase(subjectID: "ada", secret: "a long enough phrase"),
-            using: &generator, rounds: PassphraseVerifier.roundFloor
+            using: &generator, rounds: PassphraseVerifier.writeRoundFloor
         ).encoded
 
         let roster = """

@@ -74,7 +74,7 @@ public enum AdministrationFailure: Error, Equatable, Sendable {
     /// A key offered for adoption was not 16 to 128 visible ASCII characters without a space. Also what a generated passphrase
     /// that could not be hashed reports, which only a fault of this package's own could cause.
     case invalidKey
-    /// A passphrase was asked for under a cost below ``PassphraseVerifier/roundFloor``; the value is that floor.
+    /// A passphrase was asked for under a cost below ``PassphraseVerifier/writeRoundFloor``; the value is that floor.
     case roundsBelowFloor(Int)
     /// A key detail (`label`, `class`, `createdBy`, `rotatedFrom` or `revokedBy`) was empty, too long, or held something it may not. The value
     /// names the field and never repeats what was offered, which could be a key.
@@ -224,13 +224,13 @@ public struct IdentityDirectory: Sendable {
     ///   from the verifier's salt, so a new passphrase is a new binding and its failure count starts again (see ``ThrottleKey``).
     /// - **A revoked subject is not revived**: its status is left alone and its new secret is refused, like its old one.
     /// - The secret is 256 random bits as base64url (the same strength as a bearer key, which is not guessable, so there is no policy
-    ///   to meet), hashed with PBKDF2-SHA256 under `rounds`. It is returned once, in an ``IssuedPassphrase`` that does not print it.
+    ///   to meet), hashed with PBKDF2-HMAC-SHA512 (`pbkdf2-sha512-c1`) under `rounds`. It is returned once, in an ``IssuedPassphrase`` that does not print it.
     ///
     /// A separate process can run this against the directory a running server reads: a ``ReloadingCredentialStore`` picks the change up.
     ///
     /// - Parameters:
     ///   - spec: The subject, as ``create(first:using:)`` takes it. Its kind and attributes are used only if the subject is new.
-    ///   - rounds: The PBKDF2 cost; at least ``PassphraseVerifier/roundFloor``, and ``PassphraseVerifier/defaultRounds`` by default.
+    ///   - rounds: The PBKDF2 cost; at least ``PassphraseVerifier/writeRoundFloor``, and ``PassphraseVerifier/defaultRounds`` by default.
     ///   - generator: The source of the secret's and the salt's randomness: `SystemRandomNumberGenerator()` for a real one.
     /// - Throws: ``AdministrationFailure/invalidName(_:)``, ``AdministrationFailure/roundsBelowFloor(_:)``, or a refusal of the files.
     ///   Nothing is written when one is thrown.
@@ -238,7 +238,7 @@ public struct IdentityDirectory: Sendable {
         for spec: SubjectSpec, rounds: Int = PassphraseVerifier.defaultRounds, using generator: inout Generator
     ) throws(AdministrationFailure) -> IssuedPassphrase {
         try Self.validate(spec)
-        guard rounds >= PassphraseVerifier.roundFloor else { throw .roundsBelowFloor(PassphraseVerifier.roundFloor) }
+        guard rounds >= PassphraseVerifier.writeRoundFloor else { throw .roundsBelowFloor(PassphraseVerifier.writeRoundFloor) }
         let secret = BearerKeyMinter().mint(using: &generator).key
         let verifier: PassphraseVerifier
         do {

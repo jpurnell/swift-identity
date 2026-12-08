@@ -320,11 +320,11 @@ struct FileCredentialStorePassphraseTests {
         var generator = SplitMix64(seed: 11)
         let ada = try PassphraseVerifier(
             for: Passphrase(subjectID: "ada", secret: "correct horse battery staple"),
-            using: &generator, rounds: PassphraseVerifier.roundFloor
+            using: &generator, rounds: PassphraseVerifier.writeRoundFloor
         )
         let retired = try PassphraseVerifier(
             for: Passphrase(subjectID: "formerMember", secret: "old words"),
-            using: &generator, rounds: PassphraseVerifier.roundFloor
+            using: &generator, rounds: PassphraseVerifier.writeRoundFloor
         )
 
         try write("""
@@ -445,11 +445,11 @@ struct FileCredentialStoreThrottlingTests {
         var generator = SplitMix64(seed: 21)
         let ada = try PassphraseVerifier(
             for: Passphrase(subjectID: "ada", secret: "ada-secret"),
-            using: &generator, rounds: PassphraseVerifier.roundFloor
+            using: &generator, rounds: PassphraseVerifier.writeRoundFloor
         )
         let grace = try PassphraseVerifier(
             for: Passphrase(subjectID: "grace", secret: "grace-secret"),
-            using: &generator, rounds: PassphraseVerifier.roundFloor
+            using: &generator, rounds: PassphraseVerifier.writeRoundFloor
         )
 
         try write("""
@@ -635,7 +635,7 @@ struct FileCredentialStoreThrottlingTests {
         var generator = SplitMix64(seed: 99)
         let reissued = try PassphraseVerifier(
             for: Passphrase(subjectID: "ada", secret: "a new one entirely"),
-            using: &generator, rounds: PassphraseVerifier.roundFloor
+            using: &generator, rounds: PassphraseVerifier.writeRoundFloor
         )
         let grace = try #require(
             String(data: try Data(contentsOf: URL(fileURLWithPath: (dir as NSString)

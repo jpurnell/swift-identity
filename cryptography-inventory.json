@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "id": "pwned-passwords-range-sha1",
+      "purpose": "Indexes a candidate passphrase into a breached-password corpus by k-anonymity range. Only the first five hex characters of the hash leave the process and the suffix is matched locally. It is never a stored digest, a signature or a key. The check is off by default.",
+      "algorithm": "SHA-1, unkeyed (Insecure.SHA1)",
+      "location": "No key. The hash is computed in memory and discarded.",
+      "verifier": "A service that speaks the Pwned Passwords range protocol returns the candidates; this package does the match.",
+      "dictatedBy": "Have I Been Pwned. Requires: API v3 documentation, Pwned Passwords, 'Searching by range': 'Each password is stored as both a SHA-1 and an NTLM hash of a UTF-8 encoded password', and the query is 'the first 5 characters of either a SHA-1 or an NTLM hash'. Defaults to: 'When the mode is not specified or is any value other than ntlm, the resulting hashes will be in SHA-1 form.' The page documents no third hash, so a SHA-256 query has no bucket to name. Our choice: SHA-1, the default mode, and not NTLM. Source read 2026-12-08.",
+      "rotation": "Not applicable: no key.",
+      "owner": "package maintainer",
+      "reviewBy": "2027-06-08",
+      "sourcePatterns": ["Sources/SwiftIdentity/Credential/BreachedPasswordRange.swift"]
+    },
+    {
+      "id": "totp-hmac-sha1",
+      "purpose": "Computes time-based one-time codes for comparison with what an authenticator app shows. HMAC-SHA-1 is one of three selectable hashes and is the one in OneTimeCodeParameters.standard; HMAC-SHA-256 and HMAC-SHA-512 are also implemented.",
+      "algorithm": "HMAC-SHA-1 (HMAC<Insecure.SHA1>)",
+      "location": "The shared secret is held by the consumer's credential store and by the subject's authenticator app. The package stores none.",
+      "verifier": "This package, against codes from the subject's authenticator app",
+      "dictatedBy": "Partly dictated. Requires: RFC 4226 section 5.2 defines HOTP over HMAC-SHA-1 ('we will use the HMAC-SHA-1 algorithm'). Permits: RFC 6238 section 1.2, 'TOTP implementations MAY use HMAC-SHA-256 or HMAC-SHA-512 functions ... instead of the HMAC-SHA-1 function'; it states no preference. RFC 4226 Appendix B.2: the attacks on SHA-1 'have no impact on the security of HMAC-SHA-1'. Our choice: HMAC-SHA-1 as the default in OneTimeCodeParameters.standard, so that the code matches whatever authenticator the subject has. What authenticators document: Google's Key URI Format page says 'Currently, the algorithm parameter is ignored by the Google Authenticator implementations', and that page sits in an archived repository; Apple's 'Securing Logins with iCloud Keychain Verification Codes' lists secret, digits, period and issuer and documents no algorithm parameter. Not verified: nothing in Microsoft's, 1Password's or Authy's own documentation was found on which hashes their apps honour, so 'every authenticator app supports SHA-1 and only SHA-1' is not a verified claim. HMAC-SHA-1 is the one hash no documentation found says an app ignores. A deployment that has tested its authenticators can select sha256 or sha512 today. Sources read 2026-12-08.",
+      "rotation": "Per subject: enrol a new secret and remove the old one.",
+      "owner": "package maintainer",
+      "reviewBy": "2027-06-08",
+      "sourcePatterns": ["Sources/SwiftIdentity/Credential/OneTimeCode.swift"]
+    },
+    {
+      "id": "passphrase-pbkdf2",
+      "purpose": "Derives stored passphrase digests. pbkdf2-sha512-c1 (PBKDF2-HMAC-SHA512; 300,000 rounds by default, never written below 220,000, read from 210,000) is the scheme PassphraseSchemes.standard writes, and the NIST, FIPS and PCI policy profiles use it. pbkdf2-sha256-c1 (PBKDF2-HMAC-SHA256), the default from 0.7.0 to 0.14.0, is accepted for verification and marked for upgrade at the next successful sign-in; a deployment that selects it as its writing scheme writes it at 600,000 rounds or more, and digests stored from 210,000 still verify. pbkdf2-sha256, the 0.6.x form, is accepted for verification only and always marked for upgrade. Argon2id (argon2id-c1) is implemented and is written only when a deployment opts in, as the OWASP profile does; it is not the default.",
+      "algorithm": "PBKDF2-HMAC-SHA512, 64-byte output, for new digests; PBKDF2-HMAC-SHA256, 32-byte output, to verify digests stored by earlier versions (KDF.Insecure.PBKDF2)",
+      "location": "No key. Salted digests are held by the consumer's credential store, each naming its scheme and round count.",
+      "verifier": "This package (PassphraseVerifier), in constant time",
+      "dictatedBy": "No third party: our choice. Requires: NIST SP 800-63B-4 (final, July 2025) section 3.1.1.2: 'Passwords SHALL be salted and hashed using a suitable password hashing scheme' and the salt 'SHALL be at least 32 bits in length'. Recommends: the same section says 'An approved password hashing scheme published in the latest revision of [SP800-132] or updated NIST guidelines on password hashing schemes SHOULD be used', that the cost factor 'SHOULD be as high as practical' (no number is given), and that verifiers SHOULD add a keyed hash under a secret key stored separately, ideally in hardware. SP 800-132 (December 2010) section 5.3 approves PBKDF2 'using HMAC with any approved hash function as the PRF', section 5.1 asks for at least 128 random salt bits and section 5.2 recommends at least 1,000 iterations. NIST states no preference between SHA-256 and SHA-512 and has approved no memory-hard function: it announced on 2023-05-11 that SP 800-132 will be revised to approve one, and no draft was found on 2026-12-08. Our choices: SHA-512 as the hash for new digests, because no protocol fixes SHA-256 here and the portfolio rule asks for SHA-384 or SHA-512 where none does; SHA-256 kept only to verify digests stored by 0.14.0 and earlier, each marked for upgrade when it next verifies; write floors at the OWASP Password Storage Cheat Sheet figures, 220,000 rounds for PBKDF2-HMAC-SHA512 and 600,000 for PBKDF2-HMAC-SHA256, so nothing new is stored below them; a default of 300,000 rounds of SHA-512, above OWASP's figure, so that a derivation took no less time than the 600,000 rounds of SHA-256 it replaces where it was measured (79 ms against 69 ms, OpenSSL 4.1.0 on arm64 with SHA-2 instructions, 2026-12-08; 220,000 rounds took 58 ms); a 210,000 decode floor for both hashes, which is swift-crypto's own minimum and what 0.14.0 and earlier would write, so every stored digest still verifies; a 128-bit salt; the keyed hash (PepperedScheme) opt-in and file-held, so that SHOULD is not met by default. swift-crypto files PBKDF2 under KDF.Insecure; why was not verified.",
+      "rotation": "Not a key. Each digest names its scheme and cost, and one under a scheme other than the one the deployment writes, or below that scheme's write floor, is marked as needing an upgrade and re-derived after the next successful sign-in.",
+      "owner": "package maintainer",
+      "reviewBy": "2027-06-08",
+      "sourcePatterns": ["Sources/SwiftIdentity/Credential/PassphraseScheme.swift"]
+    }
+  ]
+}

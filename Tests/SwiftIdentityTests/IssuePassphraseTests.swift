@@ -9,7 +9,7 @@ struct IssuePassphraseTests {
     private typealias Support = AdministrationTestSupport
     private let moment = Date(timeIntervalSince1970: 1_800_000_000)
     /// The cost the tests pay: the floor, so a hash takes what the standard requires and no more.
-    private let rounds = PassphraseVerifier.roundFloor
+    private let rounds = PassphraseVerifier.writeRoundFloor
 
     private func store(_ path: String, throttle: FailureThrottle? = nil) throws -> FileCredentialStore {
         let at = moment
@@ -131,9 +131,9 @@ struct IssuePassphraseTests {
         let path = try Support.absentDirectory()
         defer { Support.remove((path as NSString).deletingLastPathComponent) }
         var generator = SplitMix64(seed: 6)
-        #expect(throws: AdministrationFailure.roundsBelowFloor(PassphraseVerifier.roundFloor)) {
+        #expect(throws: AdministrationFailure.roundsBelowFloor(PassphraseVerifier.writeRoundFloor)) {
             _ = try IdentityDirectory(path: path).issuePassphrase(
-                for: SubjectSpec(id: "owner", kind: .person), rounds: PassphraseVerifier.roundFloor - 1, using: &generator)
+                for: SubjectSpec(id: "owner", kind: .person), rounds: PassphraseVerifier.writeRoundFloor - 1, using: &generator)
         }
         #expect(!FileManager.default.fileExists(atPath: path + "/verifiers"))
     }

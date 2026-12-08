@@ -58,7 +58,7 @@ struct ReloadingCredentialStoreGapTests {
         let dir = try Support.directory()
         var generator = SplitMix64(seed: 21)
         let ada = try PassphraseVerifier(
-            for: Passphrase(subjectID: "ada", secret: "ada-secret"), using: &generator, rounds: PassphraseVerifier.roundFloor)
+            for: Passphrase(subjectID: "ada", secret: "ada-secret"), using: &generator, rounds: PassphraseVerifier.writeRoundFloor)
         try write("ada person active\n", to: dir + "/subjects")
         try write("ada passphrase \(ada.encoded) -\n", to: dir + "/verifiers")
         return dir

@@ -46,8 +46,28 @@ It's checked against all 19,074 cases of Unicode's conformance file and 20,000 s
 CPython, which together caught Foundation's one-step NFC failing to compose a Hangul syllable with
 a trailing consonant.
 
-New digests are written under `pbkdf2-sha256-c1`. Digests 0.6 wrote, `pbkdf2-sha256`, keep
-verifying byte for byte, and ``PassphraseVerifier/needsUpgrade(to:)`` says which to re-derive.
+New digests are written under `pbkdf2-sha512-c1`. Digests 0.7 to 0.14 wrote, `pbkdf2-sha256-c1`,
+keep verifying, and so do the ones 0.6 wrote, `pbkdf2-sha256`, byte for byte;
+``PassphraseVerifier/needsUpgrade(to:)`` says which to re-derive.
+
+## The hash, and its two floors
+
+§3.1.1.2 asks for a scheme from SP 800-132, which is PBKDF2 over any approved hash. Nothing
+outside this package fixes the hash, so new digests use SHA-512. Each PBKDF2 scheme has a
+``RoundPolicy`` with two floors. The **write floor** is OWASP's figure for the hash, and nothing
+new is stored below it. The **decode floor** is lower and doesn't move, so a digest stored before
+the write floor rose still verifies and is marked for upgrade instead of refused.
+
+| Scheme | Hash | Default rounds | Write floor | Decode floor | Written by |
+|---|---|---|---|---|---|
+| `pbkdf2-sha512-c1` | SHA-512, 64 bytes | 300,000 | 220,000 | 210,000 | The standard schemes, and the NIST, FIPS and PCI profiles |
+| `pbkdf2-sha256-c1` | SHA-256, 32 bytes | 600,000 | 600,000 | 210,000 | Only a deployment that selects it; otherwise verified and marked for upgrade |
+| `pbkdf2-sha256` | SHA-256, 32 bytes, raw secret | 600,000 | 600,000 | 210,000 | Nothing here; always marked for upgrade |
+
+The SHA-512 default is above its floor because 220,000 rounds of SHA-512 took less time than
+600,000 of SHA-256 on a processor with SHA-2 instructions (58 ms against 69 ms), and 300,000 took
+79 ms: the default didn't get cheaper to guess against when the hash changed. A version before
+0.15.0 can't read `pbkdf2-sha512-c1`, so moving back to one means reissuing those passphrases.
 
 ## Blocklists, with the reason
 
@@ -72,10 +92,16 @@ for violation in violations {
 
 | Profile | Use | Derivation |
 |---|---|---|
-| ``PassphrasePolicy/nist80063B4`` | The default | PBKDF2-HMAC-SHA256, 600,000 rounds |
-| ``PassphrasePolicy/fips`` | FIPS-approved algorithms only | PBKDF2 |
+| ``PassphrasePolicy/nist80063B4`` | The default | PBKDF2-HMAC-SHA512, 300,000 rounds |
+| ``PassphrasePolicy/fips`` | FIPS-approved algorithms only | PBKDF2-HMAC-SHA512, 300,000 rounds |
 | ``PassphrasePolicy/owasp`` | OWASP's first choice; **not on NIST's list** | Argon2id, 19 MiB, 2 passes |
-| ``PassphrasePolicy/pciDSS4`` | PCI deployments only; **not recommended under NIST** | PBKDF2 |
+| ``PassphrasePolicy/pciDSS4`` | PCI deployments only; **not recommended under NIST** | PBKDF2-HMAC-SHA512, 300,000 rounds |
+
+**On the pepper:** the NIST profile doesn't enable the keyed-hash step that §3.1.1.2 lists as a
+SHOULD ("an additional iteration of a keyed hashing or encryption operation using a secret key
+known only to the verifier"); turn it on by setting the profile's `schemes` to a
+``PassphraseSchemes`` that writes `PepperedScheme(PBKDF2SHA512C1(), pepper: pepper)` and still
+accepts the unpeppered schemes, as under *Optional: a pepper* below.
 
 **On FIPS:** the profile uses only approved algorithms. That doesn't make a deployment FIPS
 validated, which needs a CMVP-validated module in approved mode.

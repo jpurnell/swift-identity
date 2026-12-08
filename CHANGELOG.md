@@ -7,6 +7,79 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-08
+
+New passphrase digests are PBKDF2-HMAC-SHA512, and the round floor is now two: one for writing,
+one for reading. Every digest already stored still verifies. **Breaking in two places**, both
+below; the minor version carries them because this package is pre-1.0, as 0.13.0's did.
+
+### Added
+- **`PBKDF2SHA512C1`, `pbkdf2-sha512-c1`**: PBKDF2-HMAC-SHA512 over the canonical secret, a 64-byte
+  digest under the same 128-bit salt. SP 800-132 approves PBKDF2 over any approved hash and no
+  outside protocol fixes SHA-256 here, so new digests use SHA-512.
+- **`RoundPolicy`** and `PassphraseScheme.roundPolicy` (nil by default, so a scheme from outside
+  the package is unaffected): a round-counted scheme's default rounds, its **write floor** and its
+  **decode floor**. `PepperedScheme` forwards its base's.
+- **`PassphraseVerifier.writeRoundFloor`**: the write floor of the scheme the standard set writes
+  (220,000).
+- **`cryptography-inventory.json`.** Records the three uses the `crypto-algorithm` checker reports, each with an owner and a review date (2027-06-08). One is fixed from outside: SHA-1 in `BreachedPasswordRange.swift`, because the Pwned Passwords range protocol offers SHA-1 and NTLM and nothing else. One is partly fixed: HMAC-SHA-1 in `OneTimeCode.swift` is what RFC 4226 defines, RFC 6238 section 1.2 also permits HMAC-SHA-256 and HMAC-SHA-512, and HMAC-SHA-1 as the default is this package's choice for authenticator compatibility, which the entry records as only partly verified. The third is not fixed at all: PBKDF2 in `PassphraseScheme.swift`, over SHA-512 for new digests and over SHA-256 to verify the ones earlier versions stored, following the recommendation (a SHOULD) in NIST SP 800-63B-4 section 3.1.1.2; the entry says that no third party dictates it and which parts are the package's own numbers. Each entry now quotes the document and section it relies on and separates what the source requires from what it defaults to and from what was chosen here. Argon2id stays opt-in.
+
+### Changed
+- **`PassphraseSchemes.standard` and the NIST, FIPS and PCI profiles write `pbkdf2-sha512-c1`**, at
+  300,000 rounds. `pbkdf2-sha256-c1` and the 0.6.x `pbkdf2-sha256` stay accepted, so nothing stops
+  verifying, and `needsUpgrade(to:)` is true for each of them. The OWASP profile still writes
+  Argon2id at m=19456, t=2, p=1; it now also accepts `pbkdf2-sha512-c1`, so a digest the NIST
+  profile wrote keeps verifying under it.
+- **Two floors where there was one.** Nothing is written below OWASP's figure for the hash, and
+  everything that could be read before still is:
+
+  | Scheme | Default rounds | Write floor | Decode floor |
+  |---|---|---|---|
+  | `pbkdf2-sha512-c1` | 300,000 | 220,000 | 210,000 |
+  | `pbkdf2-sha256-c1`, `pbkdf2-sha256` | 600,000 | 600,000 | 210,000 |
+
+  A stored digest between the two floors verifies and is marked by `needsUpgrade(to:)`.
+  `PassphraseVerifier.roundFloor` keeps its value, 210,000, and now means the decode floor only.
+- **Why 300,000.** OWASP pairs 220,000 rounds of SHA-512 with 600,000 of SHA-256. Measured with
+  OpenSSL 4.1.0 on arm64 with SHA-2 instructions, 220,000 of SHA-512 took 58 ms against 69 ms for
+  600,000 of SHA-256, so the floor as the default would have made a guess cheaper to check than
+  before. 300,000 took 79 ms.
+- `PassphraseVerifier.defaultRounds` is 300,000 (was 600,000): it is the default for what the
+  standard set writes. `PassphraseVerifier(for:using:rounds:scheme:)` takes `rounds: Int? = nil`
+  and uses the scheme's own default, so naming `scheme: PBKDF2SHA256C1()` alone still gets 600,000.
+- `IdentityDirectory.issuePassphrase` writes `pbkdf2-sha512-c1`, and its
+  `AdministrationFailure.roundsBelowFloor` carries the write floor, 220,000.
+- *Passphrase standards* says that the NIST profile doesn't enable the keyed-hash (pepper) step
+  SP 800-63B-4 §3.1.1.2 lists as a SHOULD, and how to turn it on. The pepper itself and the
+  one-time-code default are unchanged.
+
+### Breaking
+- **A round count below the write floor is refused on write** with
+  `PassphraseVerifier.Failure.roundsBelowFloor(requested:floor:)`: 210,000 to 599,999 for the
+  SHA-256 schemes, 210,000 to 219,999 for SHA-512. Before, 210,000 was enough. This is what a
+  caller writing at `PassphraseVerifier.roundFloor` now gets, test fixtures included: write at
+  `PassphraseVerifier.writeRoundFloor`, or name no round count.
+- **Versions before 0.15.0 can't read `pbkdf2-sha512-c1`.** They fail closed on the identifier:
+  `PassphraseVerifier(encoded:)` returns nil and `FileCredentialStore` refuses the file at startup.
+  Once a deployment has written a digest under this version, going back means reissuing that
+  passphrase. Deploy every reader of a verifiers file before any writer.
+- `PassphraseVerifier.defaultRounds` changed value, and a test that asserts on the stored prefix
+  `pbkdf2-sha256-c1$` or on that algorithm name from `resolveVerifying` sees `pbkdf2-sha512-c1`.
+
+### Not done here
+- **Nothing in this package re-derives a marked digest.** `needsUpgrade(to:)` reports; the host
+  that holds the passphrase at a successful sign-in is the one that can write the new digest, and
+  it has to call it. Until a host does, `pbkdf2-sha256-c1` digests stay as they are and keep
+  verifying.
+- The pepper stays opt-in and the one-time-code default stays HMAC-SHA-1.
+
+### Tests
+- 500 tests (28 new). The PBKDF2-HMAC-SHA512 known answers at 210,000, 220,000 and 300,000 rounds,
+  and the SHA-256 ones at 210,000, 250,000 and 600,000, are Python's `hashlib.pbkdf2_hmac` (CPython
+  3 on OpenSSL 4.1.0); the SHA-512 ones were reproduced with `openssl kdf`. None came from the code
+  under test. Digests below a write floor are tested as stored values from that other
+  implementation, since this version won't derive them afresh.
+
 ## [0.14.0] - 2026-12-07
 
 ### Added
@@ -690,7 +763,8 @@ passphrase is safely stored, because no store yet accepts one.
 
 The proposal came before the code, which is why the code it produced is the shape it is.
 
-[Unreleased]: https://github.com/jpurnell/swift-identity/compare/0.14.0...HEAD
+[Unreleased]: https://github.com/jpurnell/swift-identity/compare/0.15.0...HEAD
+[0.15.0]: https://github.com/jpurnell/swift-identity/compare/0.14.0...0.15.0
 [0.14.0]: https://github.com/jpurnell/swift-identity/compare/0.13.2...0.14.0
 [0.13.2]: https://github.com/jpurnell/swift-identity/compare/0.13.1...0.13.2
 [0.13.1]: https://github.com/jpurnell/swift-identity/compare/0.13.0...0.13.1

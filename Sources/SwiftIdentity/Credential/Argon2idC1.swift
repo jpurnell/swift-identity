@@ -14,7 +14,7 @@
 /// of the material with the stored salt, and no secret or associated data.
 ///
 /// ```swift
-/// let schemes = PassphraseSchemes([PBKDF2SHA256C1(), Argon2idC1()], writing: Argon2idC1())
+/// let schemes = PassphraseSchemes([PBKDF2SHA512C1(), Argon2idC1()], writing: Argon2idC1())
 /// var generator = SystemRandomNumberGenerator()
 /// let verifier = try PassphraseVerifier(
 ///     for: Passphrase(subjectID: "ada", secret: "correct horse battery staple"),

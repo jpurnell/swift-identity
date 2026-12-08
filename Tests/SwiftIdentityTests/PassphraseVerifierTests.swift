@@ -68,10 +68,10 @@ struct PassphraseVerifierTests {
         let verifier = try PassphraseVerifier(for: Self.ada, using: &generator)
         let encoded = verifier.encoded
 
-        // `pbkdf2-sha256-c1$<rounds>$<salt>$<digest>`. One field keeps the verifiers file at
+        // `pbkdf2-sha512-c1$<rounds>$<salt>$<digest>`. One field keeps the verifiers file at
         // `<subject> <kind> <verifier> <expires>` for every kind, and the algorithm prefix is
         // what lets a later, better KDF be told apart from this one rather than guessed at.
-        #expect(encoded.hasPrefix("pbkdf2-sha256-c1$"))
+        #expect(encoded.hasPrefix("pbkdf2-sha512-c1$"))
         #expect(encoded.split(separator: "$").count == 4)
         #expect(!encoded.contains(" "))
     }
@@ -90,15 +90,21 @@ struct PassphraseVerifierTests {
 
     @Test("the round count is stored, so raising it later does not invalidate what exists")
     func roundsAreStoredNotAssumed() throws {
-        var generator = SplitMix64(seed: 7)
-        let verifier = try PassphraseVerifier(for: Self.ada, using: &generator, rounds: 250_000)
-        let decoded = try #require(PassphraseVerifier(encoded: verifier.encoded))
+        // PBKDF2-HMAC-SHA256 at 250,000 rounds, which 0.14.0 and earlier would write and this
+        // version won't. The digest is Python's `hashlib.pbkdf2_hmac("sha256",
+        // b"ada|correct horse battery staple", bytes(range(16)), 250000)`, not this package's.
+        let digest = try #require(
+            VectorFiles.bytes(hex: "50411090d989022c41e74fa6d81ff9649e73aef88c45f6520c6df8e7201b4ab0")
+        )
+        let stored = "pbkdf2-sha256-c1$250000$\(Base64URL.encode(Array(0..<16)))$\(Base64URL.encode(digest))"
+        let decoded = try #require(PassphraseVerifier(encoded: stored))
 
         #expect(decoded.rounds == 250_000)
         #expect(decoded.matches(Self.ada))
         // A verifier written at a lower cost still verifies. Re-deriving at the new cost is a
         // rotation, not a parse failure.
-        #expect(PassphraseVerifier.defaultRounds > 250_000)
+        #expect(RoundPolicy.pbkdf2SHA256.writeFloor > 250_000)
+        #expect(decoded.needsUpgrade(to: .standard))
     }
 
     // MARK: - Refusals
@@ -106,9 +112,10 @@ struct PassphraseVerifierTests {
     @Test("a round count below the floor is refused, not quietly accepted")
     func tooFewRoundsAreRefused() {
         var generator = SplitMix64(seed: 8)
-        // swift-crypto enforces 210,000 itself, and this surfaces the refusal rather than
-        // letting a caller discover it as an opaque CryptoKit error.
-        #expect(throws: PassphraseVerifier.Failure.roundsBelowFloor(requested: 1_000, floor: 210_000)) {
+        // swift-crypto enforces 210,000 itself, and the write floor is above that. This surfaces
+        // the refusal rather than letting a caller discover it as an opaque CryptoKit error.
+        let floor = PassphraseVerifier.writeRoundFloor
+        #expect(throws: PassphraseVerifier.Failure.roundsBelowFloor(requested: 1_000, floor: floor)) {
             try PassphraseVerifier(for: Self.ada, using: &generator, rounds: 1_000)
         }
     }
@@ -162,7 +169,7 @@ struct PassphraseWorkFactorTests {
         _ = try PassphraseVerifier(for: passphrase, using: &generator)
         let elapsed = Self.threadCPUTime() - started
 
-        // A floor, not a target. 600,000 rounds of PBKDF2-HMAC-SHA256 costs tens of
+        // A floor, not a target. 300,000 rounds of PBKDF2-HMAC-SHA512 costs tens of
         // milliseconds on current hardware; anything under a millisecond means the rounds are
         // not happening, which is the failure this test exists for. The bound is loose enough
         // to survive a faster machine and tight enough to catch a missing work factor.
@@ -192,8 +199,8 @@ struct PassphraseWorkFactorTests {
             return best
         }
 
-        let cheap = try fastest(of: PassphraseVerifier.roundFloor)
-        let dear = try fastest(of: PassphraseVerifier.roundFloor * 4)
+        let cheap = try fastest(of: PassphraseVerifier.writeRoundFloor)
+        let dear = try fastest(of: PassphraseVerifier.writeRoundFloor * 4)
 
         // Four times the rounds for at least twice the time. Loose on purpose: the claim is that
         // the round count drives the cost at all, not that it does so with any particular

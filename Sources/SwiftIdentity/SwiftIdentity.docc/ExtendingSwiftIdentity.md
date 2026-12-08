@@ -22,14 +22,15 @@ without the fixture that tests it is inconclusive, never a pass.
 
 A ``PassphraseScheme`` derives bytes; it never compares them, so a scheme from outside can't skip
 the constant-time comparison. Give it an identifier no other derivation will ever use, decide its
-canonicalization, and validate its stored parameters strictly. List it in a ``PassphraseSchemes``
-you pass in; nothing is global.
+canonicalization, and validate its stored parameters strictly. If its cost is a round count, give
+it a ``RoundPolicy``: what it reads may then be wider than what it writes, and nothing new is
+stored below its write floor. List it in a ``PassphraseSchemes`` you pass in; nothing is global.
 
 ```swift
 import SwiftIdentity
 
-let schemes = PassphraseSchemes([PBKDF2SHA256Legacy(), PBKDF2SHA256C1()], writing: PBKDF2SHA256C1())
-print(schemes.accepts("pbkdf2-sha256-c1"), schemes.accepts("argon2id-c1"))
+let schemes = PassphraseSchemes([PBKDF2SHA256Legacy(), PBKDF2SHA256C1()], writing: PBKDF2SHA512C1())
+print(schemes.accepts("pbkdf2-sha512-c1"), schemes.accepts("argon2id-c1"))
 // true false
 ```
 

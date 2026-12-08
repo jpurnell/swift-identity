@@ -99,11 +99,13 @@ extension PassphraseSchemeTests {
     @Test("pbkdf2-sha256-c1 derives PBKDF2-HMAC-SHA256's own 32 bytes: a known answer")
     func pbkdf2KnownAnswer() throws {
         // From Python's `hashlib.pbkdf2_hmac("sha256", b"ada|correct horse battery staple",
-        // bytes(range(16)), 210000)`: an implementation that isn't this one.
-        let expected = "3991180f83bd5e655f8f46393481603cc61fcb41cb1760f4e35dfc99beb3a64d"
+        // bytes(range(16)), 600000)`: an implementation that isn't this one. At the write floor,
+        // because nothing is derived afresh below it; the 210,000-round answer is checked as a
+        // stored digest in `PassphraseRoundFloorTests`.
+        let expected = "3ae64d22a64eeff919eda5026ff16769cfa79edcf676281d59af743cc423243b"
         let verifier = try PassphraseVerifier(
             for: PassphraseVerifierTests.ada, scheme: PBKDF2SHA256C1(),
-            parameters: "\(PassphraseVerifier.roundFloor)", salt: Array(0..<16)
+            parameters: "\(RoundPolicy.pbkdf2SHA256.writeFloor)", salt: Array(0..<16)
         )
         #expect(verifier.digest.count == 32)
         #expect(verifier.digest.map(Hex.byte).joined() == expected)

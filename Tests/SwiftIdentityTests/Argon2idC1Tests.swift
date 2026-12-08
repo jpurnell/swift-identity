@@ -104,7 +104,7 @@ struct Argon2idC1Tests {
     @Test("the standard schemes don't accept it: PBKDF2 stays the default")
     func notStandard() throws {
         #expect(!PassphraseSchemes.standard.accepts("argon2id-c1"))
-        #expect(PassphraseSchemes.standard.writing.identifier == "pbkdf2-sha256-c1")
+        #expect(PassphraseSchemes.standard.writing.identifier == "pbkdf2-sha512-c1")
 
         var generator = SplitMix64(seed: 23)
         let verifier = try PassphraseVerifier(

@@ -4,13 +4,14 @@ import Testing
 
 /// Versioned derivation schemes: what a stored digest's first field promises.
 ///
-/// 0.6.x wrote `pbkdf2-sha256`, over the raw secret. From the amendment on, new digests are
-/// `pbkdf2-sha256-c1`, over the canonical secret (``PassphraseCanonicalization/c1``). The old
-/// ones keep verifying, and are never written again.
+/// 0.6.x wrote `pbkdf2-sha256`, over the raw secret. From the amendment on, digests were
+/// `pbkdf2-sha256-c1`, over the canonical secret (``PassphraseCanonicalization/c1``), and from
+/// 0.15.0 new ones are `pbkdf2-sha512-c1`. The old ones keep verifying, and are never written
+/// again.
 @Suite("PassphraseScheme")
 struct PassphraseSchemeTests {
 
-    static let rounds = PassphraseVerifier.roundFloor
+    static let rounds = PassphraseVerifier.writeRoundFloor
 
     static func verifier(_ secret: String, subject: String = "ada", seed: UInt64) throws -> PassphraseVerifier {
         var generator = SplitMix64(seed: seed)
@@ -30,9 +31,9 @@ struct PassphraseSchemeTests {
     @Test("P6: new digests are written under the canonicalized scheme")
     func newDigestsAreC1() throws {
         let verifier = try Self.verifier("correct horse battery staple", seed: 2)
-        #expect(verifier.scheme.identifier == "pbkdf2-sha256-c1")
-        #expect(verifier.encoded.hasPrefix("pbkdf2-sha256-c1$"))
-        #expect(PassphraseSchemes.standard.writing.identifier == "pbkdf2-sha256-c1")
+        #expect(verifier.scheme.identifier == "pbkdf2-sha512-c1")
+        #expect(verifier.encoded.hasPrefix("pbkdf2-sha512-c1$"))
+        #expect(PassphraseSchemes.standard.writing.identifier == "pbkdf2-sha512-c1")
     }
 
     @Test("P6: fullwidth and no-break characters are their own characters, not folded")
@@ -82,7 +83,7 @@ struct PassphraseSchemeTests {
         var generator = SplitMix64(seed: 8)
         let legacy = try PassphraseVerifier(
             for: Passphrase(subjectID: "ada", secret: "caf\u{E9}"),
-            using: &generator, rounds: Self.rounds, scheme: PBKDF2SHA256Legacy()
+            using: &generator, scheme: PBKDF2SHA256Legacy()
         )
         #expect(legacy.encoded.hasPrefix("pbkdf2-sha256$"))
         let decoded = try #require(PassphraseVerifier(encoded: legacy.encoded))
@@ -104,13 +105,15 @@ struct PassphraseSchemeTests {
     func needsUpgrade() throws {
         var generator = SplitMix64(seed: 9)
         let legacy = try PassphraseVerifier(
-            for: Passphrase(subjectID: "ada", secret: "x"), using: &generator,
-            rounds: PassphraseVerifier.defaultRounds, scheme: PBKDF2SHA256Legacy()
+            for: Passphrase(subjectID: "ada", secret: "x"), using: &generator, scheme: PBKDF2SHA256Legacy()
         )
         #expect(legacy.needsUpgrade(to: .standard))
 
-        let cheap = try Self.verifier("x", seed: 10)
-        #expect(cheap.needsUpgrade(to: .standard), "below defaultRounds")
+        // Stored below what is written now: decoded, since it can no longer be derived afresh.
+        let cheap = try #require(PassphraseVerifier(
+            encoded: "\(PassphraseSchemes.standard.writing.identifier)$\(PassphraseVerifier.roundFloor)$c2FsdA$ZGlnZXN0"
+        ))
+        #expect(cheap.needsUpgrade(to: .standard), "below the write floor")
 
         let current = try PassphraseVerifier(
             for: Passphrase(subjectID: "ada", secret: "x"), using: &generator
@@ -123,7 +126,7 @@ struct PassphraseSchemeTests {
         let verifier = try Self.verifier("x", seed: 11)
         let fields = verifier.encoded.split(separator: "$")
         #expect(fields.count == 4)
-        #expect(fields[0] == "pbkdf2-sha256-c1")
+        #expect(fields[0] == "pbkdf2-sha512-c1")
         #expect(fields[1] == "\(Self.rounds)")
     }
 

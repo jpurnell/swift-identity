@@ -81,6 +81,8 @@ from the factor classes that did — never from what a caller claims. Passphrase
 - ``PassphraseCanonicalization``
 - ``PassphraseScheme``
 - ``PassphraseSchemes``
+- ``RoundPolicy``
+- ``PBKDF2SHA512C1``
 - ``PBKDF2SHA256C1``
 - ``PBKDF2SHA256Legacy``
 - ``Argon2idC1``

@@ -21,7 +21,9 @@ struct PepperTests {
     static func verifier(_ scheme: any PassphraseScheme, seed: UInt64) throws -> PassphraseVerifier {
         var generator = SplitMix64(seed: seed)
         let schemes = PassphraseSchemes([scheme], writing: scheme)
-        return try PassphraseVerifier(for: ada, using: &generator, parameters: "\(PassphraseVerifier.roundFloor)", schemes: schemes)
+        // The scheme's own write floor, or the decode floor for one that names none.
+        let rounds = scheme.roundPolicy?.writeFloor ?? PassphraseVerifier.roundFloor
+        return try PassphraseVerifier(for: ada, using: &generator, parameters: "\(rounds)", schemes: schemes)
     }
 
     @Test("P15: a peppered digest verifies with its pepper, and is a different digest than without it")

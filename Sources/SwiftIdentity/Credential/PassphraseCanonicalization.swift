@@ -42,7 +42,7 @@ public struct PassphraseCanonicalization: Sendable, Hashable {
         case controlCharacter(position: Int)
     }
 
-    /// The name stored in a scheme identifier's suffix, such as `pbkdf2-sha256-c1`.
+    /// The name stored in a scheme identifier's suffix, such as `pbkdf2-sha512-c1`.
     public let identifier: String
     /// The Unicode version assignment is judged against: major.
     public let unicodeMajor: Int

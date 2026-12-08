@@ -74,7 +74,7 @@ public struct PepperedScheme: PassphraseScheme {
         self.pepper = pepper
     }
 
-    /// The base's identifier and the pepper's fingerprint: `pbkdf2-sha256-c1+p<hex>`.
+    /// The base's identifier and the pepper's fingerprint: `pbkdf2-sha512-c1+p<hex>`.
     public var identifier: String { "\(base.identifier)+p\(pepper.identifier)" }
 
     /// The base's.
@@ -91,4 +91,7 @@ public struct PepperedScheme: PassphraseScheme {
 
     /// The base's.
     public func isBelowCurrentCost(_ parameters: String) -> Bool { base.isBelowCurrentCost(parameters) }
+
+    /// The base's: a pepper changes what is stored, never how cheaply it may be written.
+    public var roundPolicy: RoundPolicy? { base.roundPolicy }
 }

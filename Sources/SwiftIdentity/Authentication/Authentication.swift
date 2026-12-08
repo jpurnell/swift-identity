@@ -27,7 +27,7 @@ public struct VerifiedFactor: Sendable, Hashable, Codable {
     /// Its factor class.
     public let factorClass: FactorClass
     /// An identifier from the method's own registry, never invented here: a passphrase scheme
-    /// (`pbkdf2-sha256-c1`), an IANA COSE algorithm (`-7` for ES256, `-49` for ML-DSA-65), an
+    /// (`pbkdf2-sha512-c1`), an IANA COSE algorithm (`-7` for ES256, `-49` for ML-DSA-65), an
     /// SSH key type. Nil when the store doesn't say.
     public let algorithm: String?
 

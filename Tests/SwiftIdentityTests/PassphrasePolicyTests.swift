@@ -208,7 +208,8 @@ struct PassphrasePolicyTests {
     @Test("P14b: the NIST and FIPS profiles write PBKDF2 at today's cost")
     func profilesWritePBKDF2() {
         for policy in [PassphrasePolicy.nist80063B4, .fips] {
-            #expect(policy.schemes.writing.identifier == "pbkdf2-sha256-c1")
+            #expect(policy.schemes.writing.identifier == "pbkdf2-sha512-c1")
+            #expect(policy.parameters == "300000")
             #expect(policy.parameters == "\(PassphraseVerifier.defaultRounds)")
         }
     }

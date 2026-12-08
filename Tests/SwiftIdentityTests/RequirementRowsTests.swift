@@ -19,7 +19,7 @@ struct RequirementRowsTests {
         var generator = SplitMix64(seed: 1)
         let verifier = try PassphraseVerifier(
             for: Passphrase(subjectID: "ada", secret: "correct horse battery staple"),
-            using: &generator, rounds: PassphraseVerifier.roundFloor
+            using: &generator, rounds: PassphraseVerifier.writeRoundFloor
         )
         // Exactly the scheme, its cost, the salt and the digest. A field added here is a field
         // someone will one day put a hint in.
@@ -58,7 +58,7 @@ struct RequirementRowsTests {
         var generator = SplitMix64(seed: 2)
         let old = try PassphraseVerifier(
             for: Passphrase(subjectID: "ada", secret: "correct horse battery staple"),
-            using: &generator, rounds: PassphraseVerifier.roundFloor
+            using: &generator, rounds: PassphraseVerifier.writeRoundFloor
         )
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         // Marking the line expired is how an administrator forces the change: the right
@@ -69,7 +69,7 @@ struct RequirementRowsTests {
 
         let new = try PassphraseVerifier(
             for: Passphrase(subjectID: "ada", secret: "a different passphrase now"),
-            using: &generator, rounds: PassphraseVerifier.roundFloor
+            using: &generator, rounds: PassphraseVerifier.writeRoundFloor
         )
         let reissued = try Self.directory(verifiers: "ada passphrase \(old.encoded) 2026-10-01T00:00:00Z\nada passphrase \(new.encoded) -\n")
         let after = try FileCredentialStore(directory: reissued, now: { now })

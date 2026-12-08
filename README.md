@@ -39,7 +39,7 @@ same subject, or identity is only true on the web.
 
 ## Status
 
-**0.14.0** adds `FileCredentialStore(subjects:verifiers:directory:…)`, the store from text a caller has read and trusted itself (a service under its own OS user reading group-readable files). **0.13.0** (per-key metadata: when, by whom, label, class, predecessor; **`revokeKey` now marks a key revoked and keeps it listed**, `removeKey` deletes; last-used time, address and count are kept in memory and written about once a minute, so a crash can lose up to a minute of them), pre-1.0, in use. 0.12 added `IdentityDirectory.issuePassphrase`, which generates a passphrase and keeps only its verifier; rotating one lifts a disabled passphrase. 0.10 made the reloading store keep its throttle across a swap and offer a synchronous `subject(id:)`. 0.9 added `ReloadingCredentialStore`, `IdentityDirectory`, `BearerKeyMinter` and `SecureIdentityFiles`, so a service can add, rotate and revoke keys while it runs, and (0.9.1) adopt a key it already issued by its digest (see the DocC article *Running a bearer-key service*). On top of 0.6's subjects, credentials, stores, sessions, audit and
+**0.15.0** writes new passphrase digests as PBKDF2-HMAC-SHA512 (`pbkdf2-sha512-c1`, 300,000 rounds by default) and splits the round floor in two: nothing is written below OWASP's figure for the hash (220,000 for SHA-512, 600,000 for SHA-256), and everything stored from 210,000 still verifies and is marked for upgrade. **Two things break:** a write below the new floor is refused, and a version before 0.15.0 can't read the new digests, so there is no going back without reissuing them. 0.14.0 added `FileCredentialStore(subjects:verifiers:directory:…)`, the store from text a caller has read and trusted itself (a service under its own OS user reading group-readable files). **0.13.0** (per-key metadata: when, by whom, label, class, predecessor; **`revokeKey` now marks a key revoked and keeps it listed**, `removeKey` deletes; last-used time, address and count are kept in memory and written about once a minute, so a crash can lose up to a minute of them), pre-1.0, in use. 0.12 added `IdentityDirectory.issuePassphrase`, which generates a passphrase and keeps only its verifier; rotating one lifts a disabled passphrase. 0.10 made the reloading store keep its throttle across a swap and offer a synchronous `subject(id:)`. 0.9 added `ReloadingCredentialStore`, `IdentityDirectory`, `BearerKeyMinter` and `SecureIdentityFiles`, so a service can add, rotate and revoke keys while it runs, and (0.9.1) adopt a key it already issued by its digest (see the DocC article *Running a bearer-key service*). On top of 0.6's subjects, credentials, stores, sessions, audit and
 conformance suite:
 
 - **Several factors.** `Authenticator` requires every credential presented together to prove one
@@ -51,6 +51,8 @@ conformance suite:
   and a persisted 100-failure ceiling that disables until a new passphrase is issued, shared
   across processes and hosts. Profiles for NIST (the default), FIPS, OWASP (Argon2id, written here
   in pure Swift) and PCI DSS (which needs a composition rule NIST forbids, so it's PCI only).
+  Digests are PBKDF2-HMAC-SHA512 unless a deployment chooses otherwise; the keyed-hash (pepper)
+  step NIST lists as a SHOULD is available and off by default.
 - **Algorithm records**, so a deployment can find every classical credential later.
 
 See the DocC articles *Passphrase standards*, *Signing in with several factors*, *Extending

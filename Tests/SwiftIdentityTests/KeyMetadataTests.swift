@@ -339,7 +339,7 @@ struct KeyMetadataTests {
         defer { Support.remove(r.cleanup) }
         var g = SplitMix64(seed: 6)
         let issued = try r.directory.issuePassphrase(
-            for: SubjectSpec(id: "owner", kind: .person), rounds: PassphraseVerifier.roundFloor, using: &g)
+            for: SubjectSpec(id: "owner", kind: .person), rounds: PassphraseVerifier.writeRoundFloor, using: &g)
         let listed = try #require(try r.directory.list().first { $0.id == "owner" }?.keys.first)
         try r.directory.revokeKey(digestPrefix: listed.digestPrefix)
         #expect(!(try Support.read(r.path + "/verifiers")).contains("owner passphrase"))

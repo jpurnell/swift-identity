@@ -9,13 +9,13 @@ extension PassphrasePolicy {
     /// revision of [SP800-132]", which is PBKDF2. So a deployment on this profile has left
     /// NIST's list for the derivation, and knows it.
     ///
-    /// **Never part of ``nist80063B4`` or ``fips``,** and the default stays PBKDF2-HMAC-SHA256
-    /// at 600,000 rounds. ``PassphraseSchemes/standard`` doesn't accept `argon2id-c1` at all. A
+    /// **Never part of ``nist80063B4`` or ``fips``,** and the default stays PBKDF2, as
+    /// PBKDF2-HMAC-SHA512 at 300,000 rounds. ``PassphraseSchemes/standard`` doesn't accept `argon2id-c1` at all. A
     /// deployment that wants NIST conformance, or FIPS-approved algorithms, stays on those.
     ///
     /// Everything else is ``nist80063B4``'s: a sole factor of at least 15 characters, at most
     /// 256, a 1 KiB byte cap, the bundled common-password list and the context words. It accepts
-    /// `pbkdf2-sha256`, `pbkdf2-sha256-c1` and `argon2id-c1`, so digests written under the other
+    /// `pbkdf2-sha256`, `pbkdf2-sha256-c1`, `pbkdf2-sha512-c1` and `argon2id-c1`, so digests written under the other
     /// profiles keep verifying, and ``PassphraseVerifier/needsUpgrade(to:)`` re-derives them under
     /// Argon2id at the next successful sign-in.
     ///
@@ -35,7 +35,7 @@ extension PassphrasePolicy {
         factorRole: .sole, maximumLength: 256, maximumInputBytes: 1_024,
         blocklists: [BundledCommonPasswords(), ContextWords()],
         schemes: PassphraseSchemes(
-            [PBKDF2SHA256Legacy(), PBKDF2SHA256C1(), Argon2idC1()], writing: Argon2idC1()
+            [PBKDF2SHA256Legacy(), PBKDF2SHA256C1(), PBKDF2SHA512C1(), Argon2idC1()], writing: Argon2idC1()
         ),
         parameters: Argon2idC1.owaspMinimumParameters
     )

@@ -68,7 +68,7 @@ struct FileCredentialStoreOneTimeCodeTests {
         let grace = try OneTimeCodeVerifier(for: "grace", using: &generator, sealingKey: sealingKey)
         let passphrase = try PassphraseVerifier(
             for: Passphrase(subjectID: "ada", secret: "correct horse battery staple"),
-            using: &generator, rounds: PassphraseVerifier.roundFloor
+            using: &generator, rounds: PassphraseVerifier.writeRoundFloor
         )
 
         try write("""
@@ -206,13 +206,13 @@ struct FileCredentialStoreOneTimeCodeTests {
         let (byPassphrase, passphraseAlgorithm) = await store.resolveVerifying(
             Passphrase(subjectID: "ada", secret: "correct horse battery staple"))
         #expect(byPassphrase == .verified(Subject(id: "ada", kind: .person)))
-        #expect(passphraseAlgorithm == "pbkdf2-sha256-c1")
+        #expect(passphraseAlgorithm == "pbkdf2-sha512-c1")
 
         let (_, refusedAlgorithm) = await store.resolveVerifying(Passphrase(subjectID: "ada", secret: "wrong"))
         #expect(refusedAlgorithm == nil)
 
         let algorithms = await recorder.events.map(\.algorithm)
-        #expect(algorithms == ["totp-sha1-6-30", "pbkdf2-sha256-c1", nil])
+        #expect(algorithms == ["totp-sha1-6-30", "pbkdf2-sha512-c1", nil])
     }
 
     // MARK: - Several authenticators at the ceiling
@@ -278,6 +278,6 @@ struct FileCredentialStoreOneTimeCodeTests {
             OneTimeCode(subjectID: "ada", code: try fixture.code(fixture.ada)),
         ])
         #expect(authentication?.assurance == .multiFactor)
-        #expect(authentication?.factors.map(\.algorithm) == ["pbkdf2-sha256-c1", "totp-sha1-6-30"])
+        #expect(authentication?.factors.map(\.algorithm) == ["pbkdf2-sha512-c1", "totp-sha1-6-30"])
     }
 }
