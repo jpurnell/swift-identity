@@ -39,8 +39,22 @@ same subject, or identity is only true on the web.
 
 ## Status
 
-**0.16.0** can bring a stored passphrase digest up to the scheme the deployment writes when its owner signs in. It is opt-in and per call: `resolveVerifying(_:upgrading:)` with `.report` says a digest needs upgrading and writes nothing, and with `.rewrite(using:)` also replaces the stored line, only after a successful sign-in, under a lock it tries once and by an atomic rename; an upgrade that isn't written never refuses a sign-in. **Every reader and every administration tool of a verifiers file must be on 0.16.0 or later before any process asks for a rewrite:** a version before 0.15.0 refuses the whole file once it holds an upgraded digest, and one before 0.16.0 changes the files without the lock. `IdentityDirectory` now takes that lock for every change, so a directory holds a `verifiers.lock` after the first one. 0.15.0 writes new passphrase digests as PBKDF2-HMAC-SHA512 (`pbkdf2-sha512-c1`, 300,000 rounds by default) and splits the round floor in two: nothing is written below OWASP's figure for the hash (220,000 for SHA-512, 600,000 for SHA-256), and everything stored from 210,000 still verifies and is marked for upgrade. **Two things break:** a write below the new floor is refused, and a version before 0.15.0 can't read the new digests, so there is no going back without reissuing them. 0.14.0 added `FileCredentialStore(subjects:verifiers:directory:…)`, the store from text a caller has read and trusted itself (a service under its own OS user reading group-readable files). **0.13.0** (per-key metadata: when, by whom, label, class, predecessor; **`revokeKey` now marks a key revoked and keeps it listed**, `removeKey` deletes; last-used time, address and count are kept in memory and written about once a minute, so a crash can lose up to a minute of them), pre-1.0, in use. 0.12 added `IdentityDirectory.issuePassphrase`, which generates a passphrase and keeps only its verifier; rotating one lifts a disabled passphrase. 0.10 made the reloading store keep its throttle across a swap and offer a synchronous `subject(id:)`. 0.9 added `ReloadingCredentialStore`, `IdentityDirectory`, `BearerKeyMinter` and `SecureIdentityFiles`, so a service can add, rotate and revoke keys while it runs, and (0.9.1) adopt a key it already issued by its digest (see the DocC article *Running a bearer-key service*). On top of 0.6's subjects, credentials, stores, sessions, audit and
-conformance suite:
+**1.0.0.** The public API and the stored formats are stable for all of 1.x: code that compiles against 1.0.0 compiles against every later
+1.x, and every 1.x reads the `subjects` and `verifiers` files that 0.14.0 or later wrote. 1.0.0 is 0.16.0 promoted, with no change in
+behaviour; the one change to the API is that `Hex`, a formatting helper that was public by accident, is internal.
+
+- A scheme identifier never changes what it derives, and 1.x never loses the ability to verify one.
+- An unknown scheme or file version is refused, never read as best it can be.
+- A release that adds a scheme or file version reads it before it writes it, and says so in the changelog.
+- Rewriting a stored digest (`resolveVerifying(_:upgrading:)` with `.rewrite`) stays opt-in.
+- The enums listed in the DocC article may gain cases in a minor: keep a `default` clause when you switch over one.
+- A removal or a changed signature is a major version.
+
+Read the DocC article *Compatibility and upgrading* before moving a deployment between versions. **Two facts about data already on
+disk:** a verifiers file holding a `pbkdf2-sha512-c1` digest (0.15.0 and later) cannot be read by a version before 0.15.0, and every
+reader and administration tool must be on 0.16.0 or later before any process asks for a rewrite. Every 1.x satisfies the second.
+
+On top of subjects, credentials, stores, sessions, audit and a conformance suite:
 
 - **Several factors.** `Authenticator` requires every credential presented together to prove one
   subject, and computes the assurance (single-factor, multi-factor, phishing-resistant) from the

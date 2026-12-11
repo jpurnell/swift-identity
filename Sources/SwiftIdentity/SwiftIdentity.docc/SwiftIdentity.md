@@ -40,6 +40,7 @@ from the factor classes that did — never from what a caller claims. Passphrase
 - <doc:ExtendingSwiftIdentity>
 - <doc:ThreatModel>
 - <doc:RunningABearerKeyService>
+- <doc:CompatibilityAndUpgrading>
 
 ### Subjects
 
@@ -143,5 +144,4 @@ from the factor classes that did — never from what a caller claims. Passphrase
 ### Primitives
 
 - ``ConstantTime``
-- ``Hex``
 - ``SwiftIdentity``

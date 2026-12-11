@@ -7,6 +7,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-11
+
+0.16.0 promoted. **No change in behaviour, and the public API is the 0.16.0 API with one removal (below).** What is new is the promise:
+the public API and the stored formats are stable for all of 1.x, written down in the DocC article *Compatibility and upgrading*, and
+recorded as a list of every public symbol, so a change to it is a deliberate edit.
+
+### Removed
+- `Hex` is no longer public. It was a one-function formatting helper that was public by accident (a byte as two lowercase hexadecimal
+  characters); nothing outside this package used it. The only source-breaking change from 0.16.0.
+
+### Added
+- The compatibility promise: what is stable, what is not, and what needs a minor or a major. The three storage rules from the
+  releases before this one: read before writing, rewriting stays opt-in, and the unknown is refused.
+- `FormatCompatibilityTests`, with a directory 0.16.0 wrote as a fixture: every credential in it verifies, a 1.x administrator can change
+  it, an unknown scheme refuses the file, an unknown ledger version is malformed, the lock file is empty and owner-only, and the open
+  enums and redaction are pinned. 578 tests (9 new).
+
+### Rolling back
+Rolling back to 0.16.0 is safe. Rolling back below 0.15.0 is not once a `pbkdf2-sha512-c1` digest is stored, and a rewrite should not be
+turned on until every reader and administration tool is on 0.16.0 or later (every 1.x is). Both are unchanged from 0.16.0.
+
 ## [0.16.0] - 2026-12-08
 
 A stored passphrase digest can now be brought up to the scheme the deployment writes when its
@@ -915,7 +936,8 @@ passphrase is safely stored, because no store yet accepts one.
 
 The proposal came before the code, which is why the code it produced is the shape it is.
 
-[Unreleased]: https://github.com/jpurnell/swift-identity/compare/0.16.0...HEAD
+[Unreleased]: https://github.com/jpurnell/swift-identity/compare/1.0.0...HEAD
+[1.0.0]: https://github.com/jpurnell/swift-identity/compare/0.16.0...1.0.0
 [0.16.0]: https://github.com/jpurnell/swift-identity/compare/0.15.0...0.16.0
 [0.15.0]: https://github.com/jpurnell/swift-identity/compare/0.14.0...0.15.0
 [0.14.0]: https://github.com/jpurnell/swift-identity/compare/0.13.2...0.14.0

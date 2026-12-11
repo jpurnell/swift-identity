@@ -949,9 +949,9 @@ public struct FileCredentialStore: ThrottlingCredentialStore {
 /// Named `Hex` until 0.3.0, which was a calendar package's name for it that arrived here by
 /// copy and meant nothing in an identity package. Renamed while the only consumer was this
 /// package's own tests.
-public enum Hex {
+enum Hex {
     /// One byte as two lowercase hexadecimal characters.
-    public static func byte(_ value: UInt8) -> String {
+    static func byte(_ value: UInt8) -> String {
         let digits = "0123456789abcdef"
         let high = digits[digits.index(digits.startIndex, offsetBy: Int(value >> 4))]
         let low = digits[digits.index(digits.startIndex, offsetBy: Int(value & 0x0F))]

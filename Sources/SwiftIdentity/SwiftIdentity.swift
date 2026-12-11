@@ -30,8 +30,9 @@
 ///
 /// ## Status
 ///
-/// Nothing is implemented yet, deliberately. The design is under review in
-/// `project/plans/proposals/SubjectsAndCredentials.md`; this project's workflow puts the
-/// proposal before the code, and a package that holds credentials is the last place to skip
-/// that step.
+/// 1.0.0. The public API of this module and of `SwiftIdentityConformance` is stable, and so are the
+/// bytes it writes: the `subjects`, `verifiers`, `keyusage` and ledger files, and every scheme
+/// identifier. What may change in a minor and what needs a major is written in
+/// <doc:CompatibilityAndUpgrading>. Start with <doc:RunningABearerKeyService> for keys,
+/// <doc:PassphraseStandards> for passphrases, and <doc:ThreatModel> for what is and is not defended.
 public enum SwiftIdentity {}
